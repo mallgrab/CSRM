@@ -9,12 +9,18 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Server", "Server\Server.vcx
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Loader", "Loader\Loader.vcxproj", "{FB3F216F-4977-4BAE-A5CA-7CF3580BC7E7}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ControlMultiplayer", "Multiplayer\ControlMultiplayer.vcxproj", "{87167577-830B-4A29-9324-A464BA74F147}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
 		Release|x64 = Release|x64
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{87167577-830B-4A29-9324-A464BA74F147}.Debug|x64.ActiveCfg = Debug|x64
+		{87167577-830B-4A29-9324-A464BA74F147}.Debug|x64.Build.0 = Debug|x64
+		{87167577-830B-4A29-9324-A464BA74F147}.Release|x64.ActiveCfg = Release|x64
+		{87167577-830B-4A29-9324-A464BA74F147}.Release|x64.Build.0 = Release|x64
 		{53221A09-D000-41C3-9D9B-8F08256C2664}.Debug|x64.ActiveCfg = Debug|x64
 		{53221A09-D000-41C3-9D9B-8F08256C2664}.Debug|x64.Build.0 = Debug|x64
 		{53221A09-D000-41C3-9D9B-8F08256C2664}.Release|x64.ActiveCfg = Release|x64

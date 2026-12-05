@@ -25,6 +25,7 @@ struct triggerObject {
 
 class ControlGameData : public BaseGameData {
 public:
+	ControlGameData() { uiToggle = false; }
 	void InitGameData() override;
 	Vector3* GetPlayerPos() override;
 	Matrix4* GetViewMatrix() override;
