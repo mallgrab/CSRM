@@ -376,7 +376,11 @@ struct EncounterManager {
 	uint32_t protectionType; // ?
 	float protectionTimer;
 };
-EncounterManager* EncounterDirector = NULL;
+struct EncounterDirectorComponent
+{
+	void* vtable;
+	EncounterManager* state;
+};
 
 using EncounterDirectorCtor_t  = uint64_t(__fastcall*)(EncounterManager* a1);
 EncounterDirectorCtor_t EncounterDirectorCtorOrig;
@@ -386,8 +390,6 @@ uint64_t EncounterDirectorCtor(EncounterManager* a1)
 	printf("encount director %llx\n", result);
 	printf("lootdropsingletoncomponentstate director %llx\n\n", result-0x100);
 
-	EncounterDirector = (EncounterManager*)result;
-
 	return result;
 }
 
@@ -395,34 +397,33 @@ using EncounterDirectorDtor_t = uint64_t(__fastcall*)(EncounterManager* a1);
 EncounterDirectorDtor_t EncounterDirectorDtorOrig;
 uint64_t EncounterDirectorDtor(EncounterManager* a1)
 {
-	EncounterDirector = nullptr;
-
 	printf("encount director dtor\n");
 	return EncounterDirectorDtorOrig(a1);
 }
 
-using EncounterDirectorDecrementTimer_t = uint64_t(__fastcall*)(uint64_t a1);
+using EncounterDirectorDecrementTimer_t = uint64_t(__fastcall*)(EncounterDirectorComponent* director);
 EncounterDirectorDecrementTimer_t EncounterDirectorDecrementTimerOrig;
-uint64_t EncounterDirectorDecrementTimer(uint64_t a1)
+uint64_t EncounterDirectorDecrementTimer(EncounterDirectorComponent* director)
 {
-	cfg->encounterTimer = EncounterDirector->encounterTimer;
-	cfg->encounterProtectionTimer = EncounterDirector->protectionTimer;
+	EncounterManager* state = director->state;
+	cfg->encounterTimer = state->encounterTimer;
+	cfg->encounterProtectionTimer = state->protectionTimer;
 
 	if (cfg->forceEncounters)
 	{
 		cfg->disableEncounters = false;
-		EncounterDirector->encounterTimer = 0.0f;
-		EncounterDirector->protectionTimer = 0.0f;
+		state->encounterTimer = 0.0f;
+		state->protectionTimer = 0.0f;
 	}
 
 	if (cfg->disableEncounters)
 	{
-		EncounterDirector->encounterTimer = 30.0f;
-		EncounterDirector->protectionTimer = 10.0f;
+		state->encounterTimer = 30.0f;
+		state->protectionTimer = 10.0f;
 		return 0;
 	}
 
-	return EncounterDirectorDecrementTimerOrig(a1);
+	return EncounterDirectorDecrementTimerOrig(director);
 }
 
 using scriptModify_t = uint64_t(__fastcall*)(uint64_t a1);

@@ -586,7 +586,8 @@ void PrintLootDropInformationFromPools(uint64_t poolID, uint64_t singletonLootDr
 	uint32_t globalIDDataPoolNum = *(uint32_t*)((*(char**)(processStartAddr + 0x1166fc0)) + 0x564);
 
 	char* singleton = (char*)lootDropSingleton;
-	LootDropComponentSingletonState* singletonState = (LootDropComponentSingletonState*)lootDropSingleton;
+	if (!singleton || !globalIDDataPoolNum)
+		return;
 	LootDropGlobalIDDataPoolEntry* poolEntrySomeGlobalIDWillGet = nullptr;
 
 	//uint64_t poolID = 0x2CF4D554CF4F4052; // from vendor, we get 5 pointers from it
@@ -629,6 +630,8 @@ void PrintLootDropInformationFromPools(uint64_t poolID, uint64_t singletonLootDr
 		while ( counter < globalIDDataPoolNum );
 	}
 
+	if (!poolEntrySomeGlobalIDWillGet || !poolEntrySomeGlobalIDWillGet->amount)
+		return;
 	LootDropEntry* globalID_DropTableEntry_Start = (LootDropEntry*)poolEntrySomeGlobalIDWillGet->ptr;
 	uint32_t amountOfTables = poolEntrySomeGlobalIDWillGet->amount;
 	LootDropEntry* globalID_DropTableEntry_End = &globalID_DropTableEntry_Start[amountOfTables];

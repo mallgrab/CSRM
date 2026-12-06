@@ -23,9 +23,10 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile><WarningLevel>Level4</WarningLevel><ConformanceMode>true</ConformanceMode></ClCompile>
-    <Link><AdditionalDependencies>Ws2_32.lib;Crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><AdditionalDependencies>Ws2_32.lib;Crypt32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="ControlMultiplayer.cpp" /><ClCompile Include="PlayerLayer.cpp" /></ItemGroup>
-  <ItemGroup><ClInclude Include="PlayerLayer.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="PlayerLayer.h" /><ClInclude Include="NorthlightTypes.h" /></ItemGroup>
+  <ItemGroup><ResourceCompile Include="Menu.rc" /><None Include="MultiplayerMenu.html" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

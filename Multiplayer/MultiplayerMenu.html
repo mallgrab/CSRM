@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Control | LAN multiplayer</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #17191b; color: #eeeae2; font: 2.45vh Arial, sans-serif; }
+main { position: absolute; top: 9%; left: 9%; width: 82%; }
+header { border-top: 0.7vh solid #ed443e; padding-top: 1.8vh; letter-spacing: 0.21em; color: #d3ccc2; font-size: 1.9vh; }
+h1 { margin: 3.2vh 0 1.5vh; font-size: 7vh; line-height: 1; }
+p { margin: 1.5vh 0; }
+.label { margin-top: 3.8vh; color: #beb8ad; font-size: 1.9vh; letter-spacing: 0.12em; }
+button, input { font: inherit; color: #f3efe9; background: #323639; border: 0.2vh solid #777674; padding: 1.25vh 2.3vh; margin: 0 0.7vh 0.9vh 0; }
+button:hover, button:focus, input:focus { background: #494a49; border-color: #faf4e9; }
+button.chosen { background: #eeeae2; color: #161819; }
+button.primary { background: #aa312d; }
+button:disabled { background: #292b2c; color: #99958f; border-color: #4a4b49; }
+input { width: 21em; max-width: 90%; }
+#status { min-height: 3vh; color: #e8cbbb; }
+#actions { margin-top: 3.2vh; }
+</style>
+<script src="../northlight/javascript/coherent.js"></script>
+</head>
+<body>
+<main>
+  <header>FEDERAL BUREAU OF CONTROL &nbsp; / &nbsp; NETWORK OPERATIONS</header>
+  <h1 id="heading">LAN multiplayer</h1>
+  <p id="description"></p>
+  <div id="addressRow" style="display:none">
+    <p class="label"><label for="address">HOST IPv4 ADDRESS</label></p>
+    <input id="address" type="text" maxlength="15" placeholder="192.168.1.50" autocomplete="off" spellcheck="false">
+  </div>
+  <div id="lobby" style="display:none">
+    <p class="label">PLAYERS</p><p id="roster">Waiting for the server roster...</p>
+    <p class="label">DESTINATION</p><div id="maps"></div><p id="destination"></p>
+    <p class="label">GAME MODE</p><div id="modes"></div>
+  </div>
+  <div id="actions"><button id="submit" class="primary" disabled>Connecting...</button>
+    <button id="leave" style="display:none">Leave lobby</button></div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+(function () {
+    'use strict';
+    var config = /*CSRM_CONFIG*/ {};
+    function byId(id) { return document.getElementById(id); }
+    function show(id) { byId(id).style.display = 'block'; }
+    function status(text) { byId('status').textContent = text; }
+    var submit = byId('submit'), input = byId('address');
+    var ready = false, pending = false, count = 0, selected = config.maps[0], confirmed = '', confirmedMode = 0;
+    var modeNames = ['', 'Cooperative', 'Deathmatch', 'Survival'], selectedMode = 1;
+    function refresh() {
+        var matches = selected.episode === confirmed && confirmedMode === selectedMode;
+        if (!config.lobby) { submit.disabled = !ready || pending; return; }
+        submit.disabled = !ready || !config.host || count !== 2 || !matches;
+        if (!config.host) {
+            status('The host starts the level for both players.');
+        } else if (count !== 2) {
+            status('Waiting for the second player.');
+        } else if (!matches) {
+            status('Waiting for the server to confirm the sector and game mode.');
+        } else {
+            status(config.autoStart ? 'Both players ready. Starting...' : 'Both players ready.');
+        }
+    }
+    function select(map) {
+        selected = map;
+        byId('destination').textContent = selectedMode === 3 ? map.arena : map.spawn;
+        for (var i = 0; i < config.maps.length; i++) {
+            var button = byId('map-' + i);
+            if (button) button.className = config.maps[i] === map ? 'chosen' : '';
+        }
+        refresh();
+    }
+    function validIPv4(text) {
+        var parts = text.split('.');
+        if (parts.length !== 4) return false;
+        for (var i = 0; i < 4; i++) {
+            if (!/^(0|[1-9][0-9]{0,2})$/.test(parts[i]) || Number(parts[i]) > 255) return false;
+        }
+        return Number(parts[0]) > 0 && Number(parts[0]) < 224;
+    }
+    function act() {
+        if (submit.disabled) return;
+        if (config.lobby) {
+            engine.trigger('uiOnStartGamePressed');
+            status('Starting the selected destination...');
+        } else if (config.host) {
+            pending = true;
+            refresh();
+            engine.trigger('OnCreateServer');
+            status('Opening the LAN lobby...');
+        } else {
+            var ip = input.value.trim();
+            if (!validIPv4(ip)) {
+                status('Enter a unicast IPv4 address, for example 192.168.1.50.');
+                input.focus();
+                return;
+            }
+            pending = true;
+            refresh();
+            engine.trigger('OnJoinServer', ip);
+            status('Connecting to ' + ip + ':10000...');
+        }
+    }
+    submit.onclick = act;
+    if (config.lobby) {
+        show('lobby');
+        byId('heading').textContent = 'Multiplayer lobby';
+        byId('description').textContent = config.host ? 'Share ' + config.address + ' with the other player.' : 'Connected to the host.';
+        byId('leave').style.display = 'inline-block';
+        byId('leave').onclick = function () { engine.trigger('uiOnExitLobbyPressed'); };
+        submit.textContent = 'Start level';
+        if (config.host) {
+            config.maps.forEach(function (map, i) {
+                var button = document.createElement('button');
+                button.id = 'map-' + i;
+                button.textContent = map.label;
+                button.onclick = function () {
+                    if (!ready) return;
+                    select(map);
+                    engine.trigger('uiOnSelectedLevelChanged', config.world, map.episode);
+                };
+                byId('maps').appendChild(button);
+            });
+            modeNames.forEach(function (name, mode) {
+                if (!mode) return;
+                var button = document.createElement('button');
+                button.textContent = name;
+                button.className = selectedMode === mode ? 'chosen' : '';
+                button.onclick = function () {
+                    if (!ready || selectedMode === mode) return;
+                    byId('modes').children[selectedMode - 1].className = '';
+                    selectedMode = mode;
+                    button.className = 'chosen';
+                    select(selected);
+                    engine.trigger('uiOnSelectedGameModeChanged', mode);
+                };
+                byId('modes').appendChild(button);
+            });
+            select(selected);
+        } else {
+            submit.style.display = 'none';
+            byId('destination').textContent = 'Waiting for the host to choose a sector...';
+        }
+        engine.on('OnPlayerNameListUpdatedUIEvent', function (names) {
+            count = names.length;
+            byId('roster').textContent = count + ' / 2 connected';
+            refresh();
+        });
+        engine.on('OnSelectedLevelChangedEvent', function (world, episode, mode) {
+            confirmed = world === config.world ? episode : '';
+            confirmedMode = mode;
+            if (!config.host) byId('modes').textContent = modeNames[mode] || 'Waiting for the host...';
+            if (!config.host) config.maps.forEach(function (map) {
+                if (map.episode === confirmed) byId('destination').textContent = map.label + ' / ' + (mode === 3 ? map.arena : map.spawn);
+            });
+            refresh();
+        });
+    } else {
+        engine.on('CSRMConnectionFailed', function () {
+            pending = false;
+            refresh();
+            status(config.host ? 'Could not open the lobby. Check UDP port 10000 and retry.' :
+                'Could not reach the host. Check the address and that the lobby is open, then retry.');
+            if (!config.host) input.focus();
+        });
+        byId('heading').textContent = config.host ? 'Host multiplayer' : 'Join multiplayer';
+        byId('description').textContent = config.host ? 'Open a two-player LAN lobby, then choose a sector.' : 'Enter the address shown in the host\u2019s lobby.';
+        submit.textContent = config.host ? 'Open lobby' : 'Connect';
+        if (!config.host) {
+            show('addressRow');
+            input.value = config.address;
+            input.onkeydown = function (event) { if (event.keyCode === 13) { event.preventDefault(); act(); } };
+        }
+    }
+    engine.on('Ready', function () {
+        ready = true;
+        refresh();
+        if (!config.lobby && !config.host) input.focus();
+    });
+})();
+</script>
+</body>
+</html>
