@@ -10,6 +10,7 @@
 #include <string>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -73,6 +74,7 @@ constexpr size_t serverLoadingTick = 0x4EAE10, serverLoadingTickSlot = 0xD77D40;
 
 constexpr size_t inGameEnter = 0x4D9020, inGameEnterSlot = 0xD75068;
 constexpr size_t inGameTick = 0x4D77C0, inGameTickSlot = 0xD75058;
+constexpr size_t inGameAction = 0x4D7CD0, inGameActionSlot = 0xD75060;
 constexpr size_t pauseTick = 0x4E1D70, pauseTickSlot = 0xD763E8;
 constexpr size_t connectionLostAction = 0x4DB590, pauseActionSlot = 0xD763F0;
 constexpr size_t preUpdateAction = 0x11902AC, multiplayerWorldUpdateVtable = 0xD6CB60;
@@ -212,6 +214,8 @@ bool (*readyForBindings)(const NLPage*);
 const char* (*creationResult)(unsigned int result);
 const NLClientSession* (*gameSession)(const NLGameClient* client);
 int (*clientIndex)(const NLClientSession* session);
+int (*rpcCallerIndex)(const void* context);
+std::atomic_uint loadedPlayers{0};
 
 ServerAction sendServerAction;
 ClientAction sendClientAction;
@@ -253,7 +257,11 @@ void (*bindAvatar)(NLServerController* controller, const uint32_t* instanceHandl
 void (*selectAvatars)(NLServerSession* session);
 
 constexpr uint64_t clientOwner = 2ULL << 62, serverOwner = 3ULL << 62;
-constexpr int playerLimit = 2, propLimit = 12;
+// Each stock Shield can hold 50 separate bodies. Leave room for Launch and
+// recently released bodies while both players keep their Shields raised.
+constexpr int playerLimit = 2, propLimit = 128;
+constexpr int enemyLimit = 32, bonesPerPage = 32;
+enum HealthEffect : uint8_t { noHealthSample, healthy, lowHealth, criticalHealth, dead };
 
 struct PropPose {
     uint64_t id, archetype;
@@ -293,15 +301,36 @@ struct RoundScore {
     uint8_t mode, alive, finished, killLimit;
 };
 
+struct EnemyPose {
+    uint64_t id, archetype, mesh, material;
+    float rotation[4], position[3];
+    uint8_t dynamic, hidden;
+    uint16_t reserved;
+};
+
+struct BoneMatrix { float values[12]; };
+
+struct Fracture {
+    uint64_t id, archetype;
+    NLTransform world;
+    uint32_t visibility;
+    uint16_t total, first;
+    uint8_t count, visible, subMesh;
+};
+
 struct GameplayFrame {
     uint32_t frame;
-    uint16_t reserved;
+    HealthEffect healthEffect[playerLimit];
     uint8_t propCount, version;
     PlayerMotion players[playerLimit];
     EquippedWeapon equipment[playerLimit];
     GuestHudState guestHud;
     RoundScore score;
+    uint8_t enemyCount, arenaEnemyCount;
+    Fracture fracture;
     PropPose props[propLimit];
+    EnemyPose enemies[enemyLimit];
+    BoneMatrix bones[bonesPerPage];
 };
 
 struct FrameFooter {
@@ -309,9 +338,9 @@ struct FrameFooter {
 };
 
 constexpr uint32_t frameMagic = 0x4D525343; // CSRM
-constexpr uint8_t gameplayVersion = 7;
+constexpr uint8_t gameplayVersion = 8;
 
-static_assert(sizeof(PropPose) == 80 && offsetof(GameplayFrame, props) == 352);
+static_assert(sizeof(PropPose) == 80 && sizeof(EnemyPose) == 64 && sizeof(BoneMatrix) == 48);
 
 struct TrackedProp {
     uint64_t id;
@@ -322,6 +351,21 @@ struct TrackedProp {
 TrackedProp trackedProps[propLimit];
 uint64_t spawnedProps[propLimit];
 uint64_t spawnedWeapons[playerLimit];
+uint64_t spawnedEnemies[enemyLimit];
+struct EnemyModels {
+    unsigned missing, hidden, waiting, rendered;
+};
+EnemyModels lastModels;
+
+struct BrokenProp {
+    uint64_t id, archetype;
+    uint16_t nextBone;
+    BrokenProp* next;
+};
+BrokenProp* brokenProps;
+BrokenProp* nextBrokenProp;
+SRWLOCK breakLock = SRWLOCK_INIT;
+float fracturePageTime;
 
 GameplayFrame serverGameplay, clientGameplay;
 SRWLOCK frameLock = SRWLOCK_INIT;
@@ -366,8 +410,11 @@ bool (*sweepGeometry)(const float* direction, float distance, const NLPxCapsule*
                       const NLPxCapsule*, const NLPxPose*, NLPxSweepHit*, const uint16_t* flags, float inflation);
 
 void (*updateRenderOutputPins)(NLDynamicCollision*);
+using BreakEvents = void (*)(NLDynamicCollision*, NLVector*, NLVector*, NLVector*);
+BreakEvents syncBreakEvents;
 size_t (*bodyCount)(const NLCollisionPackage*);
 NLTransform* (*getPivot)(const NLCollisionPackage*, NLTransform* result, int body);
+NLTransform* (*getPackageRoot)(const NLCollisionPackage*, NLTransform* result, float fraction);
 void (*setPivot)(NLCollisionPackage*, int body, const NLTransform* pose);
 
 Teleport teleport;
@@ -380,6 +427,9 @@ void (*despawnProp)(void* spawner, const uint64_t* entityID);
 
 void (*setItemHolder)(NLItemState*, uint32_t);
 void (*equipItem)(NLItemState*);
+void* (*streamedResourceType)(const void*);
+bool (*readyResource)(const void*);
+bool (*instantiated)(const NLEntity*);
 
 template<typename T>
 T& at(size_t rva)
@@ -571,6 +621,8 @@ void updateSurvivalEncounter(NLServerSession* session, float deltaTime)
 {
     ModeRound& round = roundState;
 
+    if (loadedPlayers.load() != (1u << playerLimit) - 1)
+        return;
     if (round.encounterDelay > 0) {
         round.encounterDelay -= deltaTime;
         return;
@@ -624,7 +676,7 @@ void updateSurvivalEncounter(NLServerSession* session, float deltaTime)
 
         round.encounterRequested = true;
         round.encounterDelay = 1.0f;
-    } else if (!round.encounteredEnemies && !encounter->active) {
+    } else if (!round.encounteredEnemies && !encounter->characters.count) {
         // A campaign gate can keep a placed wave hidden. Clear its script
         // hide reason only; streaming still decides which actors exist.
         for (uint32_t i = 0; i < encounter->content->characterRefs.count; ++i) {
@@ -635,8 +687,12 @@ void updateSurvivalEncounter(NLServerSession* session, float deltaTime)
         }
     }
 
-    if (!round.encounteredEnemies && !encounter->active)
-        callStateMethod(0x4D2760, encounter, false, true);
+    if (!round.encounteredEnemies) {
+        if (!encounter->active)
+            callStateMethod(0x4D2760, encounter, false, true);
+        else if (!encounter->characters.count)
+            callStateMethod(0x4D3010, encounter);
+    }
 
     if (encounter->active && encounter->characters.count) {
         round.encounteredEnemies = true;
@@ -821,6 +877,74 @@ void bindPlayerPins()
     }
 }
 
+void onHudDeath(NLComponent* source)
+{
+    uint64_t owner = source->owner->globalID & ~serverOwner;
+    if (owner != playerLayer::jesse && owner != playerLayer::guestJesse)
+        callStateMethod(0x412A00, source);
+    // Both placed players' death screens are driven on the client thread by slot.
+}
+
+void bindHudDeathPin()
+{
+    NLFlowNodeType* type = at<FlowType>(0xCE0350)(at<uint32_t>(0x118C728));
+    int index = at<PinByName>(0xCDF7A8)(type, "m_in_funcOnDeath");
+    if (index >= 0) {
+        NLHudDeathPin* pin = (NLHudDeathPin*)at<PinAt>(0xCDE478)(type, index);
+        if (pin->showDeath == (decltype(pin->showDeath))(image + 0x412A00))
+            pin->showDeath = &onHudDeath;
+    }
+}
+
+void rememberBrokenProp(NLEntity* owner, bool justBroke)
+{
+    uint64_t id = owner->globalID | serverOwner;
+    AcquireSRWLockExclusive(&breakLock);
+    BrokenProp* prop = brokenProps;
+    while (prop && prop->id != id)
+        prop = prop->next;
+    if (!prop) {
+        prop = (BrokenProp*)malloc(sizeof(BrokenProp));
+        if (prop) {
+            *prop = {id, owner->archetypeID, 0, brokenProps};
+            brokenProps = prop;
+        }
+    }
+    if (prop && (justBroke || !nextBrokenProp))
+        nextBrokenProp = prop;
+    ReleaseSRWLockExclusive(&breakLock);
+}
+
+void renderProp(NLDynamicCollision* collision)
+{
+    // On a standalone client, the retail fallback overwrites the bone pins
+    // with an intact mesh whenever the prop moves. Retain the server's mesh.
+    if (hosting || collision->package || collision->subMesh != 1)
+        updateRenderOutputPins(collision);
+
+    // Some placed props already use their fractured mesh when the layer loads;
+    // no break event is sent for that starting state.
+    if (hosting && collision->package && collision->subMesh == 1 &&
+        !componentWithTable(collision->state->owner, image + 0xD22278))
+        rememberBrokenProp(collision->state->owner, false);
+}
+
+void bindPropRenderPin()
+{
+    using NodeType = NLFlowNodeType* (*)();
+    NLFlowNodeType* type = ((NodeType)(coreImage + 0x31B80))();
+    int index = at<PinByName>(0xCDF7A8)(type, "m_updateVariableUpdate");
+    if (index >= 0) {
+        struct RenderPin {
+            unsigned char reserved[112];
+            decltype(updateRenderOutputPins) render;
+        };
+        RenderPin* pin = (RenderPin*)at<PinAt>(0xCDE478)(type, index);
+        if (pin->render == updateRenderOutputPins)
+            pin->render = &renderProp;
+    }
+}
+
 void setupLanTimeline(NLTimelineComponent* timeline)
 {
     // Both host threads build tracks from the same subtitle resource. Its
@@ -842,51 +966,168 @@ NLDynamicCollision* propCollision(NLEntity* prop)
     return nullptr;
 }
 
-void trackLaunchProps(NLEntity* avatar)
+void trackHeldProp(uint32_t propHandle, uint32_t rigidHandle)
 {
-    NLLaunchAbility* launch = (NLLaunchAbility*)componentWithTable(avatar, image + 0xCFE830);
-
-    if (!launch)
+    if (!propHandle || !rigidHandle)
         return;
 
-    NLLaunchObject** objects = (NLLaunchObject**)launch->launchObjects.data;
+    NLEntity* prop = serverEntity(propHandle);
+    NLEntity* rigidEntity = serverEntity(rigidHandle);
+    if (!prop || !rigidEntity)
+        return;
 
-    for (uint32_t i = 0; i < launch->launchObjects.count; ++i) {
-        NLLaunchObject* object = objects[i];
+    NLComponent* rigid = componentWithTable(rigidEntity, coreImage + 0x5960C0);
+    if (!rigid || !rigid->instance)
+        return;
 
-        if (!object->propHandle || !object->rigidBodyHandle)
-            continue;
+    NLRigidBody* body = (NLRigidBody*)rigid->instance;
+    NLDynamicCollision* collision = propCollision(prop);
+    if (!body->package || !collision || body->package != collision->package)
+        return;
 
-        NLEntity* prop = serverEntity(object->propHandle);
-        NLEntity* rigidEntity = serverEntity(object->rigidBodyHandle);
-
-        if (!prop || !rigidEntity)
-            continue;
-
-        NLComponent* rigid = componentWithTable(rigidEntity, coreImage + 0x5960C0);
-
-        if (!rigid)
-            continue;
-
-        NLRigidBody* body = (NLRigidBody*)rigid->instance;
-        NLDynamicCollision* collision = propCollision(prop);
-
-        if (!body || !body->package || !collision || body->package != collision->package)
-            continue;
-
-        TrackedProp* oldest = trackedProps;
-
-        for (TrackedProp& tracked : trackedProps) {
-            if (tracked.id == prop->globalID && tracked.body == body->bodyIndex) {
-                oldest = &tracked;
-                break;
-            }
-
-            if (!tracked.id || (oldest->id && tracked.lastHeld < oldest->lastHeld))
-                oldest = &tracked;
+    TrackedProp* oldest = trackedProps;
+    for (TrackedProp& tracked : trackedProps) {
+        if (tracked.id == prop->globalID && tracked.body == body->bodyIndex) {
+            oldest = &tracked;
+            break;
         }
+        if (!tracked.id || (oldest->id && simulationFrame - tracked.lastHeld > simulationFrame - oldest->lastHeld))
+            oldest = &tracked;
+    }
+    *oldest = {prop->globalID, body->bodyIndex, simulationFrame};
+}
 
-        *oldest = {prop->globalID, body->bodyIndex, simulationFrame};
+void rememberBreak(NLDynamicCollision* collision, NLVector* a, NLVector* b, NLVector* c)
+{
+    NLEntity* prop = collision->state->owner;
+    if ((prop->globalID & serverOwner) == serverOwner && (a->count || b->count || c->count) &&
+        !componentWithTable(prop, image + 0xD22278))
+        rememberBrokenProp(prop, true);
+    syncBreakEvents(collision, a, b, c);
+}
+
+void collectFracture(GameplayFrame& frame, float dt)
+{
+    // Dwell for several ticks so both clients can receive a page even when
+    // world packets are coalesced. Revisit settled props and late-loaded layers.
+    AcquireSRWLockShared(&breakLock);
+    if (!nextBrokenProp) {
+        ReleaseSRWLockShared(&breakLock);
+        return;
+    }
+    BrokenProp prop = *nextBrokenProp;
+    ReleaseSRWLockShared(&breakLock);
+
+    Fracture& sample = frame.fracture;
+    sample.id = prop.id & ~serverOwner;
+    sample.archetype = prop.archetype;
+    NLEntity* owner = entityForID(prop.id);
+    NLDynamicCollision* collision = owner ? propCollision(owner) : nullptr;
+    if (collision && collision->package && bodyCount(collision->package)) {
+        updateRenderOutputPins(collision);
+        sample.visible = collision->visible;
+        sample.subMesh = (uint8_t)collision->subMesh;
+        sample.world = collision->renderWorld;
+        sample.total = (uint16_t)collision->currentBones.count;
+        if (prop.nextBone < sample.total)
+            sample.first = prop.nextBone;
+        unsigned remaining = sample.total - sample.first;
+        sample.count = (uint8_t)(remaining < bonesPerPage ? remaining : bonesPerPage);
+        if (sample.count) {
+            memcpy(frame.bones, (const BoneMatrix*)collision->currentBones.data + sample.first, sample.count * sizeof(BoneMatrix));
+            const uint64_t* mask = (const uint64_t*)collision->visibleBones.data;
+            if (sample.first / 64u < collision->visibleBones.count)
+                sample.visibility = (uint32_t)(mask[sample.first / 64] >> (sample.first % 64));
+        }
+    }
+
+    fracturePageTime += dt;
+    if (fracturePageTime >= .1f) {
+        fracturePageTime = 0;
+        AcquireSRWLockExclusive(&breakLock);
+        if (nextBrokenProp && nextBrokenProp->id == prop.id) {
+            uint16_t end = sample.first + sample.count;
+            nextBrokenProp->nextBone = end < sample.total ? end : 0;
+            if (!nextBrokenProp->nextBone)
+                nextBrokenProp = nextBrokenProp->next ? nextBrokenProp->next : brokenProps;
+        }
+        ReleaseSRWLockExclusive(&breakLock);
+    }
+}
+
+bool isSpawnedActor(const NLEntity* actor)
+{
+    return (actor->flags & 0x46) == 0x44;
+}
+
+void collectEnemy(GameplayFrame& frame, NLEntity* actor, bool arena, bool dynamic)
+{
+    if (!actor || frame.enemyCount == enemyLimit || avatarSlot(actor->globalID) >= 0)
+        return;
+
+    uint64_t id = actor->globalID & ~serverOwner;
+    for (unsigned i = 0; i < frame.enemyCount; ++i)
+        if (frame.enemies[i].id == id)
+            return;
+
+    if ((!arena && (actor->hideReasons || !instantiated(actor))) || (dynamic && !actor->archetypeID))
+        return;
+    NLTransformComponent* root = entityTransform(actor);
+    NLCharacterMeshState* mesh = (NLCharacterMeshState*)componentWithTable(actor, coreImage + 0x5C3288);
+    if (!root || !mesh || (!arena && !componentWithTable(actor, image + 0xD53110)))
+        return;
+
+    EnemyPose& sample = frame.enemies[frame.enemyCount++];
+    sample.id = id;
+    sample.archetype = actor->archetypeID;
+    sample.dynamic = dynamic;
+    sample.hidden = (actor->hideReasons & 4) != 0;
+    sample.mesh = mesh->resourceID;
+    sample.material = mesh->material;
+    memcpy(sample.position, root->world.position, sizeof(sample.position));
+    memcpy(sample.rotation, root->world.rotation, sizeof(sample.rotation));
+}
+
+void collectEnemies(GameplayFrame& frame, NLServerSession* session)
+{
+    if (roundState.encounterRequested && session) {
+        const Destination* map = findDestination(worldName, session->episode.string.text);
+        NLEntity* owner = map ? entityForID(serverOwner | map->encounter) : nullptr;
+        NLPreplacedEncounter* arena = owner ? (NLPreplacedEncounter*)componentWithTable(owner, image + 0xD73828) : nullptr;
+        if (arena) {
+            const NLEncounterCharacterRef* refs = (const NLEncounterCharacterRef*)arena->content->characterRefs.data;
+            for (unsigned i = 0; i < arena->content->characterRefs.count; ++i)
+                collectEnemy(frame, entityForID(serverOwner | refs[i].id), true, false);
+            frame.arenaEnemyCount = frame.enemyCount;
+        }
+    }
+    const NLVector& roster = at<NLCharacterManager*>(serverCharacters)->roster;
+    NLEntity** actors = (NLEntity**)roster.data;
+    // Dynamic characters depend on this frame to exist on a client. Give them
+    // precedence over other placed characters that already stream by layer.
+    for (bool dynamic : {true, false}) {
+        if (!dynamic && frame.score.mode == playerLayer::survival)
+            break;
+        for (unsigned i = 0; i < roster.count && frame.enemyCount < enemyLimit; ++i)
+            if (actors[i] && isSpawnedActor(actors[i]) == dynamic)
+                collectEnemy(frame, actors[i], false, dynamic);
+    }
+}
+
+void trackHeldProps(NLEntity* avatar)
+{
+    NLLaunchAbility* launch = (NLLaunchAbility*)componentWithTable(avatar, image + 0xCFE830);
+    if (launch) {
+        NLLaunchObject** objects = (NLLaunchObject**)launch->launchObjects.data;
+        for (uint32_t i = 0; i < launch->launchObjects.count; ++i)
+            trackHeldProp(objects[i]->propHandle, objects[i]->rigidBodyHandle);
+    }
+
+    NLShieldAbility* shield = (NLShieldAbility*)componentWithTable(avatar, image + 0xCFA520);
+    if (shield) {
+        const NLShieldObject* objects = (const NLShieldObject*)shield->heldObjects.data;
+        for (uint32_t i = 0; i < shield->heldObjects.count; ++i)
+            trackHeldProp(objects[i].propHandle, objects[i].rigidBodyHandle);
     }
 }
 
@@ -942,7 +1183,7 @@ void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* h
     hud.health.minimumRegen = fmaxf(0, health->model->minimumRegenFraction * health->maxHealth);
 
     if (hud.health.health != health->maxHealth) {
-        if (health->model->lowHealth)
+        if (health->model->criticalHealth)
             hud.health.state = 2;
         else
             hud.health.state = 1;
@@ -990,6 +1231,8 @@ void collectGameplay(float deltaTime)
 
     NLServerSession* session = at<NLSessionManager*>(sessionManagerPtr)->server->session;
     updateModeRound(session, frame.score, deltaTime);
+    collectEnemies(frame, session);
+    collectFracture(frame, deltaTime);
 
     NLPlayerStatus* campaignStatus = nullptr;
     NLGameInventory* campaignInventory = nullptr;
@@ -1042,6 +1285,15 @@ void collectGameplay(float deltaTime)
 
         NLGameInventory* inventory = (NLGameInventory*)componentWithTable(avatar, image + 0xD54C88);
 
+        if (health->dead || respawn.pending)
+            frame.healthEffect[slot] = dead;
+        else if (health->model->criticalHealth)
+            frame.healthEffect[slot] = criticalHealth;
+        else if (health->model->lowHealth)
+            frame.healthEffect[slot] = lowHealth;
+        else
+            frame.healthEffect[slot] = healthy;
+
         if (slot == 0) {
             campaignInventory = inventory;
         } else if (inventory && campaignInventory && (inventory->scriptHolstered != campaignInventory->scriptHolstered ||
@@ -1090,7 +1342,7 @@ void collectGameplay(float deltaTime)
             collectWallContacts(motion, transform, body->group);
         }
 
-        trackLaunchProps(avatar);
+        trackHeldProps(avatar);
     }
 
     for (TrackedProp& tracked : trackedProps) {
@@ -1125,8 +1377,9 @@ void collectGameplay(float deltaTime)
         memcpy(sample.position, pose.position, sizeof(sample.position));
         memcpy(sample.rotation, pose.rotation, sizeof(sample.rotation));
 
-        memcpy(sample.rootPosition, root->world.position, sizeof(sample.rootPosition));
-        memcpy(sample.rootRotation, root->world.rotation, sizeof(sample.rootRotation));
+        getPackageRoot(package, &pose, 1.0f);
+        memcpy(sample.rootPosition, pose.position, sizeof(sample.rootPosition));
+        memcpy(sample.rootRotation, pose.rotation, sizeof(sample.rootRotation));
     }
 
     AcquireSRWLockExclusive(&frameLock);
@@ -1139,6 +1392,12 @@ void collectGameplay(float deltaTime)
 
     serverGameplay = frame;
     ReleaseSRWLockExclusive(&frameLock);
+}
+
+size_t gameplaySize(const GameplayFrame& frame)
+{
+    return offsetof(GameplayFrame, props) + frame.propCount * sizeof(PropPose) +
+           frame.enemyCount * sizeof(EnemyPose) + frame.fracture.count * sizeof(BoneMatrix);
 }
 
 void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStream* packet, int role,
@@ -1165,12 +1424,16 @@ void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStr
     ReleaseSRWLockShared(&frameLock);
 
     frame.frame = to;
-    size_t size = offsetof(GameplayFrame, props) + frame.propCount * sizeof(PropPose);
+    size_t size = gameplaySize(frame);
     FrameFooter footer{(uint32_t)size, frameMagic};
     size_t used = packet->cursor - packet->data;
 
     if (frame.version && used <= packet->capacity && size + sizeof(footer) <= packet->capacity - used) {
-        memcpy(packet->cursor, &frame, size);
+        size_t prefix = offsetof(GameplayFrame, props) + frame.propCount * sizeof(PropPose);
+        size_t enemies = frame.enemyCount * sizeof(EnemyPose);
+        memcpy(packet->cursor, &frame, prefix);
+        memcpy(packet->cursor + prefix, frame.enemies, enemies);
+        memcpy(packet->cursor + prefix + enemies, frame.bones, frame.fracture.count * sizeof(BoneMatrix));
         memcpy(packet->cursor + size, &footer, sizeof(footer));
         packet->cursor += size + sizeof(footer);
     }
@@ -1199,11 +1462,23 @@ bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsig
 
     GameplayFrame frame{};
 
-    memcpy(&frame, packet->data + length - sizeof(footer) - footer.size, footer.size);
+    const Byte* data = packet->data + length - sizeof(footer) - footer.size;
+    memcpy(&frame, data, offsetof(GameplayFrame, props));
 
     if (frame.frame != to || frame.version != gameplayVersion || frame.propCount > propLimit ||
-        footer.size != offsetof(GameplayFrame, props) + sizeof(PropPose) * frame.propCount)
+        frame.healthEffect[0] > dead || frame.healthEffect[1] > dead ||
+        frame.enemyCount > enemyLimit || frame.arenaEnemyCount > frame.enemyCount || frame.fracture.count > bonesPerPage ||
+        frame.fracture.first % bonesPerPage || frame.fracture.first + frame.fracture.count > frame.fracture.total ||
+        (!frame.fracture.visible && frame.fracture.total) ||
+        frame.fracture.subMesh > 1 || frame.fracture.visible > 1 || footer.size != gameplaySize(frame))
         return true;
+
+    data += offsetof(GameplayFrame, props);
+    memcpy(frame.props, data, frame.propCount * sizeof(PropPose));
+    data += frame.propCount * sizeof(PropPose);
+    memcpy(frame.enemies, data, frame.enemyCount * sizeof(EnemyPose));
+    data += frame.enemyCount * sizeof(EnemyPose);
+    memcpy(frame.bones, data, frame.fracture.count * sizeof(BoneMatrix));
 
     AcquireSRWLockExclusive(&frameLock);
 
@@ -1227,6 +1502,21 @@ bool loadedPropArchetype(uint64_t id)
 
     if (!archetype)
         return false;
+
+    // Packaged player_shield_objects archetypes also contain Shield scripts
+    // and effects that are not part of the generic physical-prop allowlist.
+    constexpr uint64_t shieldArchetypes[] = {
+        0x10631F9F1FEA404D, 0x36FB28F86700804D, 0x344B966887B2C04D, 0x3136290DF6B0C04D,
+        0x3A0C08CBC656004D, 0x295283C789AC404D, 0x2F97439E6D3BC04D, 0x0A95F9992CEE004D,
+        0x093C2AA6D908C04D, 0x217FBA01F78B804D, 0x3C1AF79CA497C04D, 0x2F76C8663F65404D,
+        0x2CF48433A56FC04D, 0x2734D4B95A77C04D, 0x073D95E209E6C04D, 0x3F31DBAB54E8004D,
+        0x0A91EB34DA64004D, 0x3EC653ED3832C04D, 0x1934A452DDAD404D, 0x1A6A6E02AFA0804D,
+        0x2B402C361444404D, 0x093899C01746C04D, 0x3DEB8391FBC7404D, 0x10D3EDBCD041004D,
+        0x1B4EB7BE24D9004D
+    };
+    for (uint64_t shield : shieldArchetypes)
+        if (id == shield)
+            return true;
 
     bool mesh = false, collision = false;
     void*** components = (void***)archetype->components.data;
@@ -1328,30 +1618,223 @@ bool validRotation(const float* q)
     return norm > 0.98f && norm < 1.02f;
 }
 
-void applyPropPoses(const GameplayFrame& frame)
+bool propOrActorID(uint64_t id)
 {
-    for (uint64_t& id : spawnedProps) {
+    return (id & (serverOwner | 0x3fff)) == 0x9C && id != playerLayer::jesse && id != playerLayer::guestJesse;
+}
+
+template<size_t N, typename Sample>
+void removeMissingReplicas(uint64_t (&spawned)[N], const Sample* samples, unsigned count)
+{
+    for (uint64_t& id : spawned) {
         if (!id)
             continue;
-
-        uint32_t i = 0;
-
-        while (i < frame.propCount && (frame.props[i].id | clientOwner) != id)
+        unsigned i = 0;
+        while (i < count && (samples[i].id | clientOwner) != id)
             ++i;
-
-        if (i == frame.propCount) {
+        if (i == count) {
             if (entityForID(id))
                 despawnProp(clientSpawner(1), &id);
-
             id = 0;
         }
     }
+}
 
+template<size_t N>
+NLEntity* spawnReplica(uint64_t (&spawned)[N], uint64_t id, uint64_t archetype)
+{
+    uint64_t* slot = nullptr;
+    for (uint64_t& entry : spawned) {
+        if (entry == id) {
+            slot = &entry;
+            break;
+        }
+        if (!entry && !slot)
+            slot = &entry;
+    }
+    if (!slot)
+        return nullptr;
+    spawnProp(clientSpawner(1), &id, &archetype);
+    NLEntity* entity = entityForID(id);
+    if (entity)
+        *slot = id;
+    return entity;
+}
+
+void applyFracture(const GameplayFrame& frame)
+{
+    const Fracture& sample = frame.fracture;
+    if (!propOrActorID(sample.id) || (sample.visible && (!validRotation(sample.world.rotation) || !validPosition(sample.world.position))))
+        return;
+    NLEntity* prop = entityForID(clientOwner | sample.id);
+    if (!prop || prop->archetypeID != sample.archetype || prop->vtable != image + 0xD5C738)
+        return;
+    NLDynamicCollision* collision = propCollision(prop);
+    if (!collision || collision->package || componentWithTable(prop, image + 0xD22278))
+        return; // A host client already renders the shared server package.
+
+    void* flow = **(void***)(coreImage + 0x58EC50);
+    if (!flow)
+        return;
+    if (sample.visible) {
+        NLPropMeshMapping** mapping = ((NLPropCollisionState*)collision->state)->mapping;
+        if (!mapping || !*mapping)
+            return;
+        const NLPropBodyBones& bones = (*mapping)->subMeshes[sample.subMesh];
+        unsigned count = 0;
+        for (unsigned i = 0; i < bones.count; ++i) {
+            uint16_t bone = bones.indices[i];
+            if (bone != UINT16_MAX && bone >= count)
+                count = bone + 1;
+        }
+        if (sample.total != count)
+            return;
+        for (unsigned i = 0; i < sample.count; ++i)
+            for (float v : frame.bones[i].values)
+                if (!(fabsf(v) < 100000))
+                    return;
+
+        collision->renderWorld = sample.world;
+        callCoreMethod(0x29E60, flow, &collision->renderWorld);
+    }
+
+    // Downstream mesh pins reference these engine-owned vectors after this
+    // network frame is released. Missing pages remain invisible until replay.
+    unsigned words = (sample.total + 63u) / 64;
+    if (collision->visibilityCount != sample.total) {
+        callCoreMethod(0x2EB50, &collision->visibleBones, (size_t)words);
+        collision->visibleBones.count = words;
+        collision->visibilityCount = sample.total;
+        if (words)
+            memset(collision->visibleBones.data, 0, words * sizeof(uint64_t));
+    }
+    for (NLVector* bones : {&collision->currentBones, &collision->previousBones}) {
+        if (bones->count != sample.total)
+            callCoreMethod(0x121170, bones, (size_t)sample.total);
+        if (sample.count)
+            memcpy((BoneMatrix*)bones->data + sample.first, frame.bones, sample.count * sizeof(BoneMatrix));
+    }
+    if (sample.count) {
+        uint64_t& word = ((uint64_t*)collision->visibleBones.data)[sample.first / 64];
+        unsigned shift = sample.first % 64;
+        word = (word & ~(0xFFFFFFFFULL << shift)) | ((uint64_t)sample.visibility << shift);
+    }
+    collision->visible = sample.visible != 0;
+    collision->subMesh = sample.visible ? sample.subMesh : 1;
+    callCoreMethod(0x29AC0, flow, &collision->visible);
+    callCoreMethod(0x29AC0, flow, &collision->subMesh);
+    callCoreMethod(0x64820, flow, &collision->setFlagsPin);
+    callCoreMethod(0x1A3C0, flow, &collision->previousBones);
+    callCoreMethod(0x1A3C0, flow, &collision->currentBones);
+    callCoreMethod(0x29E60, flow, &collision->visibleBones);
+    callCoreMethod(0x64820, flow, &collision->setBonesPin);
+}
+
+bool loadedEnemyArchetype(uint64_t id)
+{
+    if ((id & (serverOwner | 0x3fff)) != 0x4D)
+        return false;
+    NLArchetype* definition = (NLArchetype*)findObject(globalIDMap(), &id);
+    if (!definition)
+        return false;
+    bool mesh = false, character = false, health = false;
+    void*** parts = (void***)definition->components.data;
+    for (unsigned i = 0; i < definition->components.count; ++i) {
+        mesh |= *parts[i] == image + 0xDB3268;
+        character |= *parts[i] == image + 0xDB97C8;
+        health |= *parts[i] == image + 0xDC1A88;
+    }
+    return mesh && character && health;
+}
+
+bool isMeshResource(uint64_t id)
+{
+    using Lookup = const void* (*)(void*, uint64_t);
+    struct Resources { void* reserved; void* database; };
+    Resources* manager = *at<Resources**>(0xCDE7A8);
+    const void* asset = at<Lookup>(0xCDFE40)(manager->database, id);
+    return asset && streamedResourceType(asset) == *(void**)(coreImage + 0x58D2F0);
+}
+
+void applyEnemies(const GameplayFrame& frame)
+{
+    EnemyModels models{};
+    removeMissingReplicas(spawnedEnemies, frame.enemies, frame.enemyCount);
+    for (unsigned i = 0; i < frame.enemyCount; ++i) {
+        const EnemyPose& sample = frame.enemies[i];
+        if (!propOrActorID(sample.id) || sample.hidden > 1 || sample.dynamic > 1 ||
+            !validPosition(sample.position) || !validRotation(sample.rotation))
+            continue;
+        uint64_t id = sample.id | clientOwner;
+        NLEntity* actor = entityForID(id);
+        if (!actor && sample.dynamic && !sample.hidden && loadedEnemyArchetype(sample.archetype))
+            actor = spawnReplica(spawnedEnemies, id, sample.archetype);
+        if (!actor || actor->archetypeID != sample.archetype || (sample.dynamic && !isSpawnedActor(actor))) {
+            ++models.missing;
+            continue;
+        }
+        // The level's placed Hiss have meshes on the client; GameHealth and
+        // CharacterInfo are server components and cannot identify those copies.
+        NLCharacterMeshState* mesh = (NLCharacterMeshState*)componentWithTable(actor, coreImage + 0x5C3288);
+        if (!mesh || (i >= frame.arenaEnemyCount && !componentWithTable(actor, coreImage + animStateVtable) &&
+                      !loadedEnemyArchetype(actor->archetypeID))) {
+            ++models.waiting;
+            continue;
+        }
+        if (sample.dynamic) {
+            NLTransformComponent* root = entityTransform(actor);
+            if (root && !root->parentHandle) {
+                NLTransform pose = root->world;
+                memcpy(pose.position, sample.position, sizeof(sample.position));
+                memcpy(pose.rotation, sample.rotation, sizeof(sample.rotation));
+                setPreviousWorldTransform(root, &root->world);
+                setWorldTransform(root, &pose);
+            }
+            // networkSpawn leaves the new client character hidden (0x1000).
+            // Its usual initial state is on the excluded spawned-object manager.
+            if (!sample.hidden && (actor->hideReasons & 0x1000))
+                callCoreMethod(0x126CE0, actor, false, 0x1000u, false);
+        }
+        if (!!(actor->hideReasons & 4) != !!sample.hidden)
+            callCoreMethod(0x126CE0, actor, sample.hidden != 0, 4u, false);
+        if (actor->hideReasons) {
+            ++models.hidden;
+            continue;
+        }
+
+        NLCharacterMeshInstance* instance = (NLCharacterMeshInstance*)mesh->component.instance;
+        if (instance && mesh->clientMesh && instantiated(actor)) {
+            if (!instance->resource && sample.mesh && isMeshResource(sample.mesh)) {
+                mesh->resourceID = sample.mesh;
+                mesh->material = sample.material;
+                callCoreMethod(0x14F370, instance);
+            } else if (instance->resource && sample.mesh && mesh->resourceID != sample.mesh && isMeshResource(sample.mesh)) {
+                callCoreMethod(0x14EF90, mesh, sample.mesh, sample.material);
+            }
+            if (!instance->renderObject && instance->resource && readyResource(instance->resource))
+                callCoreMethod(0x14F420, instance);
+        }
+        if (instance && instance->renderObject && !mesh->invisibleReasons)
+            ++models.rendered;
+        else
+            ++models.waiting;
+    }
+    if (frame.score.mode == playerLayer::survival && memcmp(&models, &lastModels, sizeof(models)) != 0) {
+        char text[144];
+        sprintf_s(text, "Survival enemy models: %u rendered, %u hidden, %u waiting for meshes, %u entities missing.",
+                  models.rendered, models.hidden, models.waiting, models.missing);
+        logMessage(text);
+        lastModels = models;
+    }
+}
+
+void applyPropPoses(const GameplayFrame& frame)
+{
+    removeMissingReplicas(spawnedProps, frame.props, frame.propCount);
     for (unsigned i = 0; i < frame.propCount; ++i) {
         const PropPose& sample = frame.props[i];
 
-        if ((sample.id & (serverOwner | 0x3fff)) != 0x9C ||
-            sample.id == playerLayer::jesse || sample.id == playerLayer::guestJesse || sample.body < 0)
+        if (!propOrActorID(sample.id) || sample.body < 0)
             continue;
 
         if (!validRotation(sample.rotation) || !validPosition(sample.position) ||
@@ -1361,19 +1844,8 @@ void applyPropPoses(const GameplayFrame& frame)
         uint64_t id = sample.id | clientOwner;
         NLEntity* prop = entityForID(id);
 
-        if (!prop && loadedPropArchetype(sample.archetype)) {
-            for (uint64_t& spawned : spawnedProps) {
-                if (!spawned) {
-                    spawnProp(clientSpawner(1), &id, &sample.archetype);
-                    prop = entityForID(id);
-
-                    if (prop)
-                        spawned = id;
-
-                    break;
-                }
-            }
-        }
+        if (!prop && loadedPropArchetype(sample.archetype))
+            prop = spawnReplica(spawnedProps, id, sample.archetype);
 
         if (!prop || prop->vtable != image + 0xD5C738 || prop->archetypeID != sample.archetype)
             continue;
@@ -1396,7 +1868,7 @@ void applyPropPoses(const GameplayFrame& frame)
                 // A render-only prop has no physics tick to refresh the mesh's
                 // input. Its render pin interpolates both root transforms.
                 setPreviousWorldTransform(root, &pose);
-                updateRenderOutputPins(collision);
+                renderProp(collision);
             }
         }
 
@@ -1522,7 +1994,27 @@ void enableLevelManager(NLManagerMask* mask, Byte manager)
     if (manager == spawnedObjects)
         return;
 
+    // ManagerReady is per peer. A reloaded layer may reuse a manager whose
+    // initial frame was acknowledged in the previous round.
+    NLPeerFrames* peer = CONTAINING_RECORD(mask, NLPeerFrames, enabled);
+    enableManager(&peer->needsInitialFrame, manager);
     enableManager(mask, manager);
+}
+
+int identifyLoadingPlayer(const void* context)
+{
+    int slot = rpcCallerIndex(context);
+    // Both clients send notifyClientLevelLoadingComplete, including on a
+    // round restart. Retail only advances server program flow for slot zero.
+    if (_ReturnAddress() == coreImage + 0x19E4DB && (unsigned)slot < playerLimit) {
+        unsigned prior = loadedPlayers.fetch_or(1u << slot);
+        if (!(prior & (1u << slot))) {
+            char text[80];
+            sprintf_s(text, "LAN slot %d finished loading the level.", slot);
+            logMessage(text);
+        }
+    }
+    return slot;
 }
 
 NLFileArchive* openPlayerLayer(NLFileArchive* archive, NLBaseFile* file, int endianness)
@@ -2248,6 +2740,8 @@ void reportRoster(int count, int slot)
 
 void enterLobby(NLLobbyState* lobby)
 {
+    bindHudDeathPin();
+    bindPropRenderPin();
     // This state survives a disconnect. Only a roster and selection from
     // this session may enable Start, including on an automatic launch.
     NLVector emptyNames{};
@@ -2346,6 +2840,16 @@ void updateLobby(NLLobbyState* lobby, float deltaTime)
 void enterServerLoading(NLServerLoadingState* state)
 {
     roundState = {};
+    loadedPlayers = 0;
+    AcquireSRWLockExclusive(&breakLock);
+    while (brokenProps) {
+        BrokenProp* next = brokenProps->next;
+        free(brokenProps);
+        brokenProps = next;
+    }
+    nextBrokenProp = nullptr;
+    ReleaseSRWLockExclusive(&breakLock);
+    fracturePageTime = 0;
     memset(trackedProps, 0, sizeof(trackedProps));
     memset(respawns, 0, sizeof(respawns));
 
@@ -2422,8 +2926,10 @@ void updateServerLoading(NLServerLoadingState* state, float deltaTime)
 void enterLoading(NLLoadingState* state)
 {
     displayedScore = {};
+    lastModels = {};
     memset(spawnedProps, 0, sizeof(spawnedProps));
     memset(spawnedWeapons, 0, sizeof(spawnedWeapons));
+    memset(spawnedEnemies, 0, sizeof(spawnedEnemies));
     memset(displayRoots, 0, sizeof(displayRoots));
     followedAvatar = 0;
 
@@ -2516,7 +3022,7 @@ void updateLoading(NLLoadingState* state, float deltaTime)
     callStateMethod(loadingTick, state, deltaTime);
 }
 
-void followLocalAvatar(NLEntity* avatar, NLHudPage* hud)
+void followLocalAvatar(NLEntity* avatar)
 {
     NLCharacterManager* characters = at<NLCharacterManager*>(clientCharacters);
     NLPlayerCameraRig* camera = at<NLPlayerCameraRig*>(playerCameraState);
@@ -2525,20 +3031,42 @@ void followLocalAvatar(NLEntity* avatar, NLHudPage* hud)
         callStateMethod(registerCharacter, characters, avatar, 1);
         ((void (*)())(image + connectPlayerCamera))();
         followedAvatar = avatar->globalID;
+    }
+}
 
-        if (hud->deathVisible) {
-            callStateMethod(showHudDeath, hud, false);
+void updateHealthEffect(NLHudPage* hud, HealthEffect effect)
+{
+    if (effect == noHealthSample)
+        return;
 
-            // The campaign leaves the death fade opaque until a checkpoint
-            // reload. A LAN respawn stays in the same level.
-            if (hud->base.fadeMode == 2) {
-                hud->base.fadeSeconds = 0.5f;
-                hud->base.fadeDelay = 0;
-                hud->base.finishFade = true;
-                hud->base.fadeMode = 1;
-                hud->base.appearanceTimeout = 0;
-            }
+    // #global::gfx_low_health is shared by the campaign scripts. Drive the
+    // renderer instance, never the server's graph state or health callbacks.
+    NLEntity* owner = entityForID(clientOwner | 0x1AB0DC95B3A8809C);
+    NLComponent* state = owner ? componentWithTable(owner, coreImage + 0x5A6A08) : nullptr;
+    NLGfxGraphInstance* graph = state ? (NLGfxGraphInstance*)state->instance : nullptr;
+    if (graph && graph->graphEnabled) {
+        bool low = effect == lowHealth || effect == criticalHealth;
+        if (low != *graph->graphEnabled) {
+            if (low)
+                callCoreMethod(0xE32E0, graph);
+            else
+                callCoreMethod(0xE3340, graph);
         }
+        if (low)
+            callCoreMethod(0xE2D00, graph, 0x53B4F9AAu, effect == criticalHealth ? 1.0f : 0.5f, 0.0f); // Intensity
+    }
+
+    bool dying = effect == dead;
+    if (!hud->modelsBound || hud->deathVisible == dying)
+        return;
+
+    callStateMethod(showHudDeath, hud, dying);
+    if (dying || hud->base.fadeMode == 2) {
+        hud->base.fadeSeconds = 0.5f;
+        hud->base.fadeDelay = dying ? 5.5f : 0.0f;
+        hud->base.finishFade = !dying;
+        hud->base.fadeMode = dying ? 2 : 1;
+        hud->base.appearanceTimeout = dying ? 60.0f : 0.0f;
     }
 }
 
@@ -2558,7 +3086,7 @@ void enterInGame(NLInGameState* state)
             avatar = avatarObject(controller);
 
         if (avatar) {
-            followLocalAvatar(avatar, state->hud);
+            followLocalAvatar(avatar);
         } else if (!hosting && controller && at<int>(activeCamera) == 1 && at<void*>(playerCamera)) {
             // Camera 0 already follows the replicated character. Only change
             // the view; leave the guest's controller and input ownership alone.
@@ -2863,6 +3391,15 @@ void updateAvatarMotion(int slot, NLEntity* avatar, NLGameClientController* cont
     setWorldTransform(root, &pose);
 }
 
+void handleInGameAction(NLInGameState* inGame, const uint32_t* action)
+{
+    callStateMethod(inGameAction, inGame, action);
+    // Loadout can open synchronously inside the native tick. Cancel its
+    // single-player pause request before that same tick consumes it.
+    if (inGame->gameplayMenuOpen && inGame->pauseRequested && inGame->state.client->session->parameters.kind > 1)
+        inGame->pauseRequested = false;
+}
+
 void updateLanInGame(NLInGameState* inGame, float deltaTime)
 {
     if (pausedTravel) {
@@ -2888,8 +3425,11 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
     ReleaseSRWLockShared(&frameLock);
 
     if (received && lastSlot >= 0 && lastSlot < playerLimit) {
+        updateHealthEffect(inGame->hud, frame.healthEffect[lastSlot]);
         showRoundScore(inGame->hud, frame.score);
         applyPropPoses(frame);
+        applyFracture(frame);
+        applyEnemies(frame);
         applyEquippedWeapons(frame);
 
         NLClientSession* session = inGame->state.client->session;
@@ -2905,7 +3445,7 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
         if (!avatar)
             followedAvatar = 0;
         else if (avatar->globalID != followedAvatar)
-            followLocalAvatar(avatar, inGame->hud);
+            followLocalAvatar(avatar);
 
         float tick = inGame->worldUpdateLogic->tickInterval;
         updateAvatarMotion(lastSlot, avatar, controller, frame, tick, deltaTime);
@@ -3074,6 +3614,7 @@ bool install()
         memcmp(image + lobbyPagePath, missingPage, sizeof(missingPage)) != 0 ||
         at<Mutex>(instanceMutexSlot) != originalMutex || at<decltype(processWindowEvents)>(processEventsSlot) != processWindowEvents ||
         at<EnableManager>(enableManagerSlot) != enableManager || at<decltype(ownsPhysicsScene)>(0xCDD1F8) != ownsPhysicsScene ||
+        at<BreakEvents>(0xCDBC88) != syncBreakEvents || *(decltype(rpcCallerIndex)*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
         at<ServerAction>(serverActionSlot) != sendServerAction ||
         at<LoadingParameters>(loadingParametersSlot) != makeLoadingParameters || at<decltype(clearString)>(0xCDE420) != clearString ||
         !pointsToEntry(soundUpdateSlot, soundUpdate) || !pointsToEntry(serverReadInputSlot, serverReadInput) ||
@@ -3085,7 +3626,7 @@ bool install()
         *(ReadResource*)(uiImage + readResourceSlot) != readResource ||
         !pointsToEntry(serverLoadingEnterSlot, serverLoadingEnter) || !pointsToEntry(serverLoadingTickSlot, serverLoadingTick) ||
         !pointsToEntry(loadingEnterSlot, loadingEnter) || !pointsToEntry(loadingTickSlot, loadingTick) ||
-        !pointsToEntry(inGameEnterSlot, inGameEnter) || !pointsToEntry(inGameTickSlot, inGameTick) ||
+        !pointsToEntry(inGameEnterSlot, inGameEnter) || !pointsToEntry(inGameTickSlot, inGameTick) || !pointsToEntry(inGameActionSlot, inGameAction) ||
         !pointsToEntry(pauseTickSlot, pauseTick) || !pointsToEntry(pauseActionSlot, connectionLostAction) ||
         !pointsToEntry(menuEnterSlot, menuEnter) || !pointsToEntry(menuTickSlot, menuTick) || !pointsToEntry(menuLeaveSlot, menuLeave) ||
         !pointsToEntry(lobbyEnterSlot, lobbyEnter) || !pointsToEntry(lobbyTickSlot, lobbyTick) || !pointsToEntry(lobbyLeaveSlot, lobbyLeave))
@@ -3101,6 +3642,8 @@ bool install()
     WritableRegion mutex(instanceMutexSlot, sizeof(Mutex));
     WritableRegion events(processEventsSlot, sizeof(processWindowEvents));
     WritableRegion subscriptions(enableManagerSlot, sizeof(EnableManager));
+    WritableRegion breaks(0xCDBC88, sizeof(BreakEvents));
+    WritableRegion caller(0x58C6A0, sizeof(rpcCallerIndex), coreImage);
     WritableRegion ai(aiEndFrameSlot, sizeof(AIFrame));
     WritableRegion staticScene(0xCDD1F8, sizeof(ownsPhysicsScene));
     WritableRegion baseline(worldBaselineSlot, sizeof(WorldBaseline));
@@ -3135,7 +3678,7 @@ bool install()
 
     if (!states.writable || !serverLoad.writable || !pause.writable || !mutex.writable || !subscriptions.writable || !actions.writable || !loading.writable ||
         !episodeName.writable || !staticScene.writable || !sound.writable || !pageLoader.writable || !pageBindings.writable || !resources.writable || !creation.writable ||
-        !slots.writable || !page.writable || !events.writable ||
+        !slots.writable || !page.writable || !events.writable || !breaks.writable || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
         !archives.writable || !avatars.writable || !prediction.writable || !placement.writable ||
         !input.writable || !timeline.writable || !hudMethods.writable || !layerFrames.writable || !createDelta.writable || !readDelta.writable)
@@ -3155,6 +3698,8 @@ bool install()
     at<decltype(processWindowEvents)>(processEventsSlot) = &processCappedWindowEvents;
 
     if (hosting) {
+        *(decltype(rpcCallerIndex)*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
+        at<BreakEvents>(0xCDBC88) = &rememberBreak;
         at<decltype(&updateServerLoading)>(serverLoadingTickSlot) = &updateServerLoading;
         at<decltype(&enterServerLoading)>(serverLoadingEnterSlot) = &enterServerLoading;
         at<decltype(&setupLanTimeline)>(setupTimelineSlot) = &setupLanTimeline;
@@ -3178,6 +3723,7 @@ bool install()
     at<ApplyDelta>(applyDeltaSlot) = &applyGameplayDelta;
     *(LoadStreamingFrame*)(netImage + loadStreamingFrameSlot) = &loadPlayerLayerFrame;
     at<decltype(&updateLanInGame)>(inGameTickSlot) = &updateLanInGame;
+    at<decltype(&handleInGameAction)>(inGameActionSlot) = &handleInGameAction;
 
     at<decltype(loadPage)>(loadPageSlot) = &loadLanPage;
     at<BindEvent>(bindEventSlot) = &bindLanEvent;
@@ -3319,10 +3865,16 @@ void initialize(HMODULE plugin)
     physicsImage = (Byte*)physics;
 
     ownsPhysicsScene = exported<decltype(ownsPhysicsScene)>(physics, "?isOwnerOfScene@physics@@YA_NW4NetworkRole@net@@@Z");
+    rpcCallerIndex = exported<decltype(rpcCallerIndex)>(net, "?getCallerIndex@RPCContext@net@@QEBAHXZ");
+    streamedResourceType = exported<decltype(streamedResourceType)>(rl, "?getResourceType@StreamedBase@r@@QEBAPEAVClassTypeInfo@2@XZ");
+    readyResource = exported<decltype(readyResource)>(rl, "?isReady@Resource@r@@QEBA_NXZ");
+    instantiated = exported<decltype(instantiated)>(rl, "?isInstantiated@GameObjectState@r@@QEBA_NXZ");
     serverLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ServerGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
     clientLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ClientGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
 
     updateRenderOutputPins = exported<decltype(updateRenderOutputPins)>(core, "?updateRenderOutputPins@DynamicCollisionComponent@coregame@@AEAAXXZ");
+    syncBreakEvents = exported<BreakEvents>(core, "?syncBreakEvents@DynamicCollisionComponent@coregame@@QEAAXAEAV?$Vector@VBreakEvent@CollisionPackage@physics@@V?$ScratchPadAllocator@VBreakEvent@CollisionPackage@physics@@@r@@@r@@00@Z");
+    getPackageRoot = exported<decltype(getPackageRoot)>(physics, "?getWorldFromLocalTransform@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@M@Z");
     bodyCount = exported<decltype(bodyCount)>(physics, "?getBodyCount@CollisionPackage@physics@@QEBA_KXZ");
     physicsLayer = exported<decltype(physicsLayer)>(physics, "?getPhysicsLayer@CharacterController@physics@@QEBAHXZ");
     castCapsule = exported<decltype(castCapsule)>(physics, "?castCapsuleRay@physics@@YA_NPEAVPhysicsScene@1@MMAEBV?$Vector3Template@M@m@@1HHAEAURayCastResult@1@@Z");
@@ -3397,6 +3949,7 @@ void initialize(HMODULE plugin)
     frameTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
 
     if (!ownsPhysicsScene || !serverLoadEpisode || !clientLoadEpisode || !buildDelta || !applyDelta || !updateRenderOutputPins || !bodyCount || !getPivot || !setPivot || !physicsLayer || !castCapsule || !sweepGeometry ||
+        !rpcCallerIndex || !streamedResourceType || !readyResource || !instantiated || !syncBreakEvents || !getPackageRoot ||
         !setWorldTransform || !setPreviousWorldTransform || !clientSpawner || !spawnProp || !despawnProp || !setItemHolder || !equipItem ||
         !originalMutex || !namedMutex || !makeAddress || !destroyAddress || !destroyString || !clearString ||
         !makeLoadingParameters || !avatarSelectionFinished || !enableManager || !sendServerAction ||

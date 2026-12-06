@@ -673,7 +673,7 @@ struct NLEntity {
     uint64_t globalID;
     unsigned char reserved2[8];
     uint32_t instanceHandle;
-    unsigned char reserved3[4];
+    uint32_t flags;
     uint32_t hideReasons;
     unsigned char reservedVisibility[52];
     NLVector components;
@@ -820,10 +820,10 @@ struct NLCharacterInputState {
 
 struct NLHealthModel {
     NLCallback changed, dirty, died;
-    NLBoolCallback full, critical, low;
+    NLBoolCallback full, low, critical;
     bool dead;
     unsigned char reserved;
-    bool lowHealth, criticalHealth;
+    bool criticalHealth, lowHealth;
     float normalizedHealth;
     unsigned char reserved2[28];
     float minimumRegenFraction;
@@ -1110,9 +1110,67 @@ struct NLLaunchAbility {
     NLVector launchObjects;
 };
 
+struct NLShieldObject {
+    uint32_t rigidBodyHandle, propHandle;
+    unsigned char reserved[72];
+};
+
+struct NLShieldAbility {
+    NLComponent component;
+    unsigned char reserved[472];
+    NLVector heldObjects;
+};
+
+struct NLGfxGraphInstance {
+    void* vtable;
+    NLComponent* state;
+    unsigned char reserved[32];
+    const bool* graphEnabled;
+};
+
+struct NLCharacterMeshState {
+    NLComponent component;
+    unsigned char reserved[304];
+    uint64_t material;
+    bool clientMesh;
+    unsigned char reserved2[3];
+    uint32_t invisibleReasons;
+    uint64_t resourceID;
+};
+
+struct NLCharacterMeshInstance {
+    unsigned char reserved[88];
+    void* resource;
+    unsigned char reserved2[72];
+    void* renderObject;
+};
+
+struct NLHudDeathPin {
+    const char* name;
+    unsigned char reserved[104];
+    void (*showDeath)(NLComponent*);
+};
+
 struct NLCollisionPackage {
     unsigned char reserved[272];
     NLVector bodies;
+};
+
+struct NLPropBodyBones {
+    const uint16_t* indices;
+    uint16_t count;
+    unsigned char reserved[14];
+};
+
+struct NLPropMeshMapping {
+    unsigned char reserved[32];
+    NLPropBodyBones subMeshes[2];
+};
+
+struct NLPropCollisionState {
+    NLComponent component;
+    unsigned char reserved[16];
+    NLPropMeshMapping** mapping;
 };
 
 struct NLDynamicCollision {
@@ -1122,9 +1180,24 @@ struct NLDynamicCollision {
     const NLTransform* currentWorld;
     unsigned char reserved2[8];
     const NLTransform* previousWorld;
-    unsigned char reserved3[152];
+    unsigned char reserved3[100];
+    bool visible;
+    unsigned char reservedFlags[11];
+    uint32_t subMesh;
+    unsigned char reservedSubMesh[8];
+    uint32_t setFlagsPin;
+    unsigned char reservedPins[24];
     NLTransform renderWorld;
-    unsigned char reserved4[272];
+    unsigned char reserved4[16];
+    NLVector currentBones;
+    unsigned char reservedBones[8];
+    NLVector previousBones;
+    unsigned char reservedPrevious[8];
+    NLVector visibleBones;
+    size_t visibilityCount;
+    unsigned char reservedMask[8];
+    uint32_t setBonesPin;
+    unsigned char reservedPackage[148];
     NLCollisionPackage* package;
 };
 
@@ -1463,6 +1536,16 @@ struct NLUIGTResponse {
 };
 
 static_assert(sizeof(NLLevelName) == 160 && sizeof(NLNetworkAddress) == 168);
+
+static_assert(sizeof(NLShieldObject) == 80 && offsetof(NLShieldAbility, heldObjects) == 520);
+static_assert(offsetof(NLGfxGraphInstance, graphEnabled) == 48 && offsetof(NLHudDeathPin, showDeath) == 112);
+static_assert(offsetof(NLHealthModel, criticalHealth) == 98 && offsetof(NLHealthModel, lowHealth) == 99);
+static_assert(offsetof(NLEntity, flags) == 44 && offsetof(NLCharacterMeshState, resourceID) == 368);
+static_assert(sizeof(NLPropBodyBones) == 24 && offsetof(NLPropCollisionState, mapping) == 64);
+static_assert(offsetof(NLCharacterMeshInstance, renderObject) == 168);
+static_assert(offsetof(NLDynamicCollision, visible) == 156 && offsetof(NLDynamicCollision, subMesh) == 168);
+static_assert(offsetof(NLDynamicCollision, setFlagsPin) == 180 && offsetof(NLDynamicCollision, currentBones) == 256);
+static_assert(offsetof(NLDynamicCollision, visibleBones) == 320 && offsetof(NLDynamicCollision, setBonesPin) == 360);
 
 static_assert(sizeof(NLStateMachine) == 280 && offsetof(NLInGameState, hud) == 736);
 static_assert(sizeof(NLWorldUpdateLogic) == 72 && offsetof(NLWorldUpdateLogic, tickInterval) == 40);
