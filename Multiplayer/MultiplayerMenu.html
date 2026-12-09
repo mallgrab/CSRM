@@ -11,7 +11,7 @@ header { border-top: 0.7vh solid #ed443e; padding-top: 1.8vh; letter-spacing: 0.
 h1 { margin: 3.2vh 0 1.5vh; font-size: 7vh; line-height: 1; }
 p { margin: 1.5vh 0; }
 .label { margin-top: 3.8vh; color: #beb8ad; font-size: 1.9vh; letter-spacing: 0.12em; }
-button, input { font: inherit; color: #f3efe9; background: #323639; border: 0.2vh solid #777674; padding: 1.25vh 2.3vh; margin: 0 0.7vh 0.9vh 0; }
+button, input, select { font: inherit; color: #f3efe9; background: #323639; border: 0.2vh solid #777674; padding: 1.25vh 2.3vh; margin: 0 0.7vh 0.9vh 0; }
 button:hover, button:focus, input:focus { background: #494a49; border-color: #faf4e9; }
 button.chosen { background: #eeeae2; color: #161819; }
 button.primary { background: #aa312d; }
@@ -33,7 +33,7 @@ input { width: 21em; max-width: 90%; }
   </div>
   <div id="lobby" style="display:none">
     <p class="label">PLAYERS</p><p id="roster">Waiting for the server roster...</p>
-    <p class="label">DESTINATION</p><div id="maps"></div><p id="destination"></p>
+    <p class="label">DESTINATION</p><div id="maps"></div><select id="area" aria-label="Area" style="display:none"></select><p id="destination"></p>
     <p class="label">GAME MODE</p><div id="modes"></div>
   </div>
   <div id="actions"><button id="submit" class="primary" disabled>Connecting...</button>
@@ -49,7 +49,7 @@ input { width: 21em; max-width: 90%; }
     function status(text) { byId('status').textContent = text; }
     var submit = byId('submit'), input = byId('address');
     var ready = false, pending = false, count = 0, selected = config.maps[0], confirmed = '', confirmedMode = 0;
-    var modeNames = ['', 'Cooperative', 'Deathmatch', 'Survival'], selectedMode = 1;
+    var modeNames = ['', 'Cooperative', 'Deathmatch', 'Survival'], selectedMode = config.mode;
     function refresh() {
         var matches = selected.episode === confirmed && confirmedMode === selectedMode;
         if (!config.lobby) { submit.disabled = !ready || pending; return; }
@@ -66,10 +66,20 @@ input { width: 21em; max-width: 90%; }
     }
     function select(map) {
         selected = map;
-        byId('destination').textContent = selectedMode === 3 ? map.arena : map.spawn;
+        var area = byId('area');
+        area.style.display = selectedMode === 3 ? 'none' : 'inline-block';
+        area.options.length = 0;
+        byId('destination').textContent = selectedMode === 3 ? map.arena : '';
         for (var i = 0; i < config.maps.length; i++) {
+            if (config.maps[i].label === map.label) {
+                var opt = document.createElement('option');
+                opt.textContent = config.maps[i].spawn;
+                opt.value = i;
+                area.appendChild(opt);
+                opt.selected = config.maps[i] === map;
+            }
             var button = byId('map-' + i);
-            if (button) button.className = config.maps[i] === map ? 'chosen' : '';
+            if (button) button.className = config.maps[i].label === map.label ? 'chosen' : '';
         }
         refresh();
     }
@@ -113,7 +123,13 @@ input { width: 21em; max-width: 90%; }
         byId('leave').onclick = function () { engine.trigger('uiOnExitLobbyPressed'); };
         submit.textContent = 'Start level';
         if (config.host) {
+            byId('area').onchange = function () {
+                var map = config.maps[this.value];
+                select(map);
+                engine.trigger('uiOnSelectedLevelChanged', config.world, map.episode);
+            };
             config.maps.forEach(function (map, i) {
+                if (i && config.maps[i - 1].label === map.label) return;
                 var button = document.createElement('button');
                 button.id = 'map-' + i;
                 button.textContent = map.label;

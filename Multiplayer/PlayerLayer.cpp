@@ -1,4 +1,5 @@
 #include "PlayerLayer.h"
+#include "Predictions.h"
 
 #include <string.h>
 #include <unordered_map>
@@ -72,11 +73,18 @@ void appendClassFile(Bytes& result, const Byte* file, uint32_t size, const std::
         appendValue(result, 1u);
     }
 
+    size_t records = result.size();
     append(result, file + headerSize, size - headerSize);
 
     for (const Object& object : additions) {
         appendValue(result, object.id ^ guestIdMask);
         append(result, object.data, object.size);
+        if (predictions::sharedComponent(object.type)) {
+            // GenericComponent's role: 0 = replicated, 2 = server only.
+            // Both loads must register identical network component IDs.
+            result[records + (object.data - (file + headerSize)) + 40] = 0;
+            result[result.size() - object.size + 40] = 0;
+        }
     }
 }
 }

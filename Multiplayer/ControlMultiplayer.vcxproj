@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{87167577-830B-4A29-9324-A464BA74F147}</ProjectGuid>
@@ -18,15 +24,48 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <OutDir>D:\games\Control\Plugins\</OutDir>
     <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
-    <ClCompile><WarningLevel>Level4</WarningLevel><ConformanceMode>true</ConformanceMode></ClCompile>
-    <Link><AdditionalDependencies>Ws2_32.lib;Crypt32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <ConformanceMode>true</ConformanceMode>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>Ws2_32.lib;Crypt32.lib;Shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="ControlMultiplayer.cpp" /><ClCompile Include="PlayerLayer.cpp" /></ItemGroup>
-  <ItemGroup><ClInclude Include="PlayerLayer.h" /><ClInclude Include="NorthlightTypes.h" /></ItemGroup>
-  <ItemGroup><ResourceCompile Include="Menu.rc" /><None Include="MultiplayerMenu.html" /></ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Avatars.cpp" />
+    <ClCompile Include="ControlMultiplayer.cpp" />
+    <ClCompile Include="Entities.cpp" />
+    <ClCompile Include="Equipment.cpp" />
+    <ClCompile Include="Gameplay.cpp" />
+    <ClCompile Include="Hacks.cpp" />
+    <ClCompile Include="Hud.cpp" />
+    <ClCompile Include="Lobby.cpp" />
+    <ClCompile Include="MatchRules.cpp" />
+    <ClCompile Include="Particles.cpp" />
+    <ClCompile Include="Physics.cpp" />
+    <ClCompile Include="PlayerInput.cpp" />
+    <ClCompile Include="PlayerLayer.cpp" />
+    <ClCompile Include="Playtest.cpp" />
+    <ClCompile Include="Predictions.cpp" />
+    <ClCompile Include="Replay.cpp" />
+    <ClCompile Include="Streaming.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Hacks.h" />
+    <ClInclude Include="Lobby.h" />
+    <ClInclude Include="MultiplayerInternal.h" />
+    <ClInclude Include="PlayerLayer.h" />
+    <ClInclude Include="Predictions.h" />
+    <ClInclude Include="NorthlightTypes.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Menu.rc" />
+    <None Include="MultiplayerMenu.html" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

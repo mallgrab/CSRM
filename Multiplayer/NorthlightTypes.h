@@ -600,7 +600,13 @@ struct NLServerController {
 
 struct NLGameServerController {
     NLServerController base;
-    unsigned char reserved[864];
+    unsigned char reserved[8];
+    bool waitingForInput;
+    unsigned char alignInput[3];
+    int inputBufferTarget;
+    unsigned char reserved2[16];
+    unsigned queuedInputs;
+    unsigned char reserved3[828];
     NLCharacterInputFrame input;
     NLCharacterInputFrame* publishedInput;
 };
@@ -1093,7 +1099,9 @@ struct NLCharacterController {
 
 struct NLCharacterControllerState {
     NLComponent component;
-    unsigned char reserved[124];
+    unsigned char reserved[64];
+    NLTransform requestedMovement;
+    unsigned char reserved2[28];
     bool supported;
 };
 
@@ -1130,7 +1138,11 @@ struct NLGfxGraphInstance {
 
 struct NLCharacterMeshState {
     NLComponent component;
-    unsigned char reserved[304];
+    unsigned char reserved[16];
+    const NLTransform* currentWorld;
+    unsigned char reservedCurrent[8];
+    const NLTransform* previousWorld;
+    unsigned char reservedMesh[264];
     uint64_t material;
     bool clientMesh;
     unsigned char reserved2[3];
@@ -1152,7 +1164,9 @@ struct NLHudDeathPin {
 };
 
 struct NLCollisionPackage {
-    unsigned char reserved[272];
+    unsigned char reserved[88];
+    void* resource;
+    unsigned char reserved2[176];
     NLVector bodies;
 };
 
@@ -1541,6 +1555,7 @@ static_assert(sizeof(NLShieldObject) == 80 && offsetof(NLShieldAbility, heldObje
 static_assert(offsetof(NLGfxGraphInstance, graphEnabled) == 48 && offsetof(NLHudDeathPin, showDeath) == 112);
 static_assert(offsetof(NLHealthModel, criticalHealth) == 98 && offsetof(NLHealthModel, lowHealth) == 99);
 static_assert(offsetof(NLEntity, flags) == 44 && offsetof(NLCharacterMeshState, resourceID) == 368);
+static_assert(offsetof(NLCharacterMeshState, currentWorld) == 64 && offsetof(NLCharacterMeshState, previousWorld) == 80);
 static_assert(sizeof(NLPropBodyBones) == 24 && offsetof(NLPropCollisionState, mapping) == 64);
 static_assert(offsetof(NLCharacterMeshInstance, renderObject) == 168);
 static_assert(offsetof(NLDynamicCollision, visible) == 156 && offsetof(NLDynamicCollision, subMesh) == 168);
@@ -1608,6 +1623,8 @@ static_assert(sizeof(NLPxCapsule) == 12 && sizeof(NLPxPose) == 28 && sizeof(NLPx
 static_assert(sizeof(NLPhysicsQueryHit) == 72 && offsetof(NLPhysicsQueryHit, contactNormal) == 60);
 
 static_assert(offsetof(NLGameClientController, input) == 976 && offsetof(NLGameClientController, history) == 1096);
+static_assert(offsetof(NLGameServerController, waitingForInput) == 168 && offsetof(NLGameServerController, inputBufferTarget) == 172);
+static_assert(offsetof(NLGameServerController, queuedInputs) == 192);
 static_assert(offsetof(NLGameServerController, input) == 1024 && offsetof(NLGameServerController, publishedInput) == 1128);
 static_assert(offsetof(NLCharacterInputState, aiming) == 212 && offsetof(NLCharacterInputState, camera) == 480);
 static_assert(offsetof(NLTransformComponent, world) == 192 && offsetof(NLTransformComponent, previousWorld) == 272);
