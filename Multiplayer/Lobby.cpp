@@ -18,17 +18,19 @@ const char* hudControls();
 
 namespace lobby {
 using lan::destroyString;
+using lan::DestroyString;
 using lan::loadLanPage;
 using lan::loadPage;
+using lan::LoadPage;
 using lan::LoadingParameters;
 using lan::makeLevelParameters;
 using lan::makeLoadingParameters;
 
 bool hosting;
 std::atomic<playerLayer::Mode> activeMode{playerLayer::cooperative};
-void (*clearString)(NLString*);
-const NLClientSession* (*gameSession)(const NLGameClient*);
-bool (*readyForBindings)(const NLPage*);
+ClearString clearString;
+GetGameSession gameSession;
+ReadyForBindings readyForBindings;
 
 namespace {
 using Byte = unsigned char;
@@ -117,16 +119,22 @@ int lastCount = -1;
 int lastSlot = -1;
 
 MakeAddress makeAddress;
-void (*destroyAddress)(NLNetworkAddress* address);
+typedef void (*DestroyAddress)(NLNetworkAddress* address);
+DestroyAddress destroyAddress;
 
 ReadResource readResource;
 BindEvent bindEvent;
-void (*triggerEvent)(NLPage*, const char*);
+typedef void (*TriggerEvent)(NLPage*, const char*);
+TriggerEvent triggerEvent;
 
-const char* (*creationResult)(unsigned int result);
-int (*clientIndex)(const NLClientSession* session);
-NLGameWindow* (*gameWindow)();
-HWND (*windowHandle)(const NLGameWindow* window);
+typedef const char* (*CreationResult)(unsigned int result);
+typedef int (*ClientIndex)(const NLClientSession* session);
+typedef NLGameWindow* (*GetGameWindow)(void);
+typedef HWND (*WindowHandle)(const NLGameWindow* window);
+CreationResult creationResult;
+ClientIndex clientIndex;
+GetGameWindow gameWindow;
+WindowHandle windowHandle;
 
 void (*resetGameplay)();
 void (*bindLobbyPins)();
@@ -192,7 +200,7 @@ bool prepareMenu(HMODULE plugin)
         config += ",autoStart:false";
 
     config += ",mode:";
-    config += char('0' + launchMode);
+    config += (char)('0' + launchMode);
     config.append(",address:'").append(address);
     config.append("',world:'").append(worldName);
     config += "',maps:[";
@@ -772,23 +780,23 @@ bool prepare(HMODULE plugin, HMODULE exe, HMODULE core, HMODULE net, HMODULE rl,
 
     readResource = (ReadResource)(uiImage + readResourceRva);
     bindEvent = exported<BindEvent>(ui, "?bind@Page@ui@@AEAAXW4BindType@Binding@2@AEBV?$InplaceString@$0EA@@r@@PEAVIEventHandler@UIGT@Coherent@@@Z");
-    creationResult = exported<decltype(creationResult)>(core, "?getCreationResultString@GameSession@coregame@@SAPEBDW4GameSessionCreationResult@2@@Z");
-    triggerEvent = exported<decltype(triggerEvent)>(ui, "?triggerEvent@Page@ui@@IEAAXPEBD@Z");
-    readyForBindings = exported<decltype(readyForBindings)>(ui, "?isReadyForBindings@Page@ui@@IEBA_NXZ");
+    creationResult = exported<CreationResult>(core, "?getCreationResultString@GameSession@coregame@@SAPEBDW4GameSessionCreationResult@2@@Z");
+    triggerEvent = exported<TriggerEvent>(ui, "?triggerEvent@Page@ui@@IEAAXPEBD@Z");
+    readyForBindings = exported<ReadyForBindings>(ui, "?isReadyForBindings@Page@ui@@IEBA_NXZ");
 
     makeAddress = exported<MakeAddress>(net, "??0NetworkAddress@net@@QEAA@PEBDG@Z");
 
-    destroyAddress = exported<decltype(destroyAddress)>(net, "??1NetworkAddress@net@@QEAA@XZ");
-    destroyString = exported<decltype(destroyString)>(rl, "??1String@r@@IEAA@XZ");
-    clearString = exported<decltype(clearString)>(rl, "?clear@String@r@@QEAAXXZ");
+    destroyAddress = exported<DestroyAddress>(net, "??1NetworkAddress@net@@QEAA@XZ");
+    destroyString = exported<DestroyString>(rl, "??1String@r@@IEAA@XZ");
+    clearString = exported<ClearString>(rl, "?clear@String@r@@QEAAXXZ");
 
     makeLoadingParameters = exported<LoadingParameters>(core, "??0ProgramFlowLoadingStateParameters@coregame@@QEAA@V?$OSPEnum@W4Mode@ProgramFlowLoadingStateParameters@coregame@@@r@@AEBVString@3@11_NH@Z");
-    loadPage = exported<decltype(loadPage)>(ui, "?loadPage@Page@ui@@QEAAXXZ");
-    gameSession = exported<decltype(gameSession)>(core, "?getGameSession@GameClientBase@coregame@@QEBAPEBVClientGameSession@2@XZ");
-    clientIndex = exported<decltype(clientIndex)>(core, "?getClientIndex@ClientGameSession@coregame@@QEBAHXZ");
+    loadPage = exported<LoadPage>(ui, "?loadPage@Page@ui@@QEAAXXZ");
+    gameSession = exported<GetGameSession>(core, "?getGameSession@GameClientBase@coregame@@QEBAPEBVClientGameSession@2@XZ");
+    clientIndex = exported<ClientIndex>(core, "?getClientIndex@ClientGameSession@coregame@@QEBAHXZ");
 
-    gameWindow = exported<decltype(gameWindow)>(core, "?getInstance@GameWindow@coregame@@SAPEAV12@XZ");
-    windowHandle = exported<decltype(windowHandle)>(core, "?getHWND@GameWindow@coregame@@QEBAPEAUHWND__@@XZ");
+    gameWindow = exported<GetGameWindow>(core, "?getInstance@GameWindow@coregame@@SAPEAV12@XZ");
+    windowHandle = exported<WindowHandle>(core, "?getHWND@GameWindow@coregame@@QEBAPEAUHWND__@@XZ");
 
     return makeAddress && destroyAddress && destroyString && clearString && makeLoadingParameters &&
            gameSession && clientIndex && gameWindow && windowHandle && loadPage && bindEvent &&
@@ -799,8 +807,8 @@ bool validateHooks()
 {
     return memcmp(image + lobbyPagePath, missingPage, sizeof(missingPage)) == 0 &&
            at<LoadingParameters>(loadingParametersSlot) == makeLoadingParameters &&
-           at<decltype(loadPage)>(loadPageSlot) == loadPage && at<BindEvent>(bindEventSlot) == bindEvent &&
-           at<decltype(creationResult)>(creationResultSlot) == creationResult &&
+           at<LoadPage>(loadPageSlot) == loadPage && at<BindEvent>(bindEventSlot) == bindEvent &&
+           at<CreationResult>(creationResultSlot) == creationResult &&
            *(ReadResource*)(uiImage + readResourceSlot) == readResource &&
            at<const Byte*>(menuEnterSlot) == image + menuEnter && at<const Byte*>(menuTickSlot) == image + menuTick &&
            at<const Byte*>(menuLeaveSlot) == image + menuLeave &&
@@ -815,19 +823,19 @@ void installHooks(void (*reset)(), void (*bindLobby)(), void (*bindPlayers)(play
     bindPlayerPins = bindPlayers;
     memcpy(image + lobbyPagePath, packagedLobbyPage, sizeof(missingPage));
 
-    at<decltype(loadPage)>(loadPageSlot) = &loadLanPage;
+    at<LoadPage>(loadPageSlot) = &loadLanPage;
     at<BindEvent>(bindEventSlot) = &bindLanEvent;
-    at<decltype(creationResult)>(creationResultSlot) = &describeCreationResult;
+    at<CreationResult>(creationResultSlot) = &describeCreationResult;
     *(ReadResource*)(uiImage + readResourceSlot) = &readMenuResource;
 
     at<LoadingParameters>(loadingParametersSlot) = &makeLevelParameters;
 
-    at<decltype(&updateLobby)>(lobbyTickSlot) = &updateLobby;
-    at<decltype(&enterLobby)>(lobbyEnterSlot) = &enterLobby;
-    at<decltype(&leaveLobby)>(lobbyLeaveSlot) = &leaveLobby;
+    at<void (*)(NLLobbyState*, float)>(lobbyTickSlot) = &updateLobby;
+    at<void (*)(NLLobbyState*)>(lobbyEnterSlot) = &enterLobby;
+    at<void (*)(NLLobbyState*)>(lobbyLeaveSlot) = &leaveLobby;
 
-    at<decltype(&updateMenu)>(menuTickSlot) = &updateMenu;
-    at<decltype(&enterMenu)>(menuEnterSlot) = &enterMenu;
-    at<decltype(&leaveMenu)>(menuLeaveSlot) = &leaveMenu;
+    at<void (*)(NLMainMenuState*, float)>(menuTickSlot) = &updateMenu;
+    at<void (*)(NLMainMenuState*)>(menuEnterSlot) = &enterMenu;
+    at<void (*)(NLMainMenuState*)>(menuLeaveSlot) = &leaveMenu;
 }
 }
