@@ -48,7 +48,7 @@ std::unordered_map<uint64_t, Object> objectsById(const Byte* file)
     const Byte* record = file + 4 + 8 * count;
     std::unordered_map<uint64_t, Object> result;
 
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; i++) {
         const Byte* data = record + 8;
         const uint32_t size = read<uint32_t>(data + 8);
         uint64_t id = read<uint64_t>(record);
@@ -137,7 +137,7 @@ Bytes addGuest(const Bytes& retail, Mode mode)
     std::vector<Object> additions;
     Bytes guestFaction;
 
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; i++) {
         Byte* ref = componentList + 4 + 8 * i;
         uint64_t id = read<uint64_t>(ref);
 
@@ -164,7 +164,7 @@ Bytes addGuest(const Bytes& retail, Mode mode)
     if (mode == deathmatch || mode == survival) {
         const size_t list = componentList - guest.data();
 
-        for (size_t i = 0; i < 2; ++i) {
+        for (size_t i = 0; i < 2; i++) {
             uint32_t type = 0xDFAC3115; // leaderboard
             uint32_t version = 0;
             uint32_t size = 52;
@@ -205,7 +205,7 @@ Bytes addGuest(const Bytes& retail, Mode mode)
             const Byte* ref = (const Byte*)&id;
 
             guest.insert(guest.begin() + list + 4 + 8 * count, ref, ref + sizeof(id));
-            ++count;
+            count++;
             additions.push_back({type, id ^ guestIdMask, rules[i].data(), size});
         }
 
@@ -219,7 +219,7 @@ Bytes addGuest(const Bytes& retail, Mode mode)
     Bytes result(archive, file);
     Bytes newIndex(index, archive + retail.size());
 
-    for (uint32_t i = 0; i < read<uint32_t>(index); ++i) {
+    for (uint32_t i = 0; i < read<uint32_t>(index); i++) {
         uint32_t size = read<uint32_t>(entry);
         size_t start = result.size();
 

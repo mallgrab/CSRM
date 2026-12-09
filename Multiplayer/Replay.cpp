@@ -224,7 +224,8 @@ bool teleportReplayAvatar(NLEntity* avatar, const ReplayStart& start, ReplayRepl
 
 void sendReplayRequest(ReplayCommand command, uint32_t inputIndex)
 {
-    outgoingReplayRequest = {replayRequestMagic, ++replaySerial, acceptedRecording, inputIndex, (uint32_t)command};
+    replaySerial++;
+    outgoingReplayRequest = {replayRequestMagic, replaySerial, acceptedRecording, inputIndex, (uint32_t)command};
     if (command == replayRecord) {
         memcpy(outgoingReplayRequest.position, replayStart.pose.position, sizeof(outgoingReplayRequest.position));
         memcpy(outgoingReplayRequest.view, replayStart.view, sizeof(outgoingReplayRequest.view));
@@ -254,7 +255,7 @@ void dumpInputReplay()
         if (!hosting && acceptedRecording)
             fprintf(file, "host_start_position=(%.9g, %.9g, %.9g)\n",
                     approvedReplayPosition[0], approvedReplayPosition[1], approvedReplayPosition[2]);
-        for (unsigned i = 0; i < replayCount; ++i) {
+        for (unsigned i = 0; i < replayCount; i++) {
             const NLCharacterInputFrame& f = replay[i];
             fprintf(file, "\n[tick %03u]\ninput_index=%u  frame_index=%u\n"
                           "move=(%.9g, %.9g)  look=(%.9g, %.9g)  aim=%.9g  shoot=%.9g\n"
@@ -297,7 +298,7 @@ static ReplaySample encodeReplaySample(const NLCharacterInputFrame& input)
     memcpy(sample.view, input.cameraRotation, sizeof(sample.view));
     sample.aim = input.aim;
     sample.shoot = input.shoot;
-    for (unsigned i = 0; i < _countof(replayButtons); ++i)
+    for (unsigned i = 0; i < _countof(replayButtons); i++)
         if (input.*replayButtons[i])
             sample.buttons |= 1u << i;
     return sample;
@@ -310,7 +311,7 @@ static void decodeReplaySample(NLCharacterInputFrame& input, const ReplaySample&
     memcpy(input.cameraRotation, sample.view, sizeof(sample.view));
     input.aim = sample.aim;
     input.shoot = sample.shoot;
-    for (unsigned i = 0; i < _countof(replayButtons); ++i)
+    for (unsigned i = 0; i < _countof(replayButtons); i++)
         input.*replayButtons[i] = (sample.buttons & (1u << i)) != 0;
 }
 
@@ -367,7 +368,7 @@ void handleReplayCommand(NLEntity* authority = nullptr)
         if (!sharedRecording) {
             logMessage("Input replay: no completed guest recording has arrived.");
         } else if (teleportReplayAvatar(authority, sharedClipStart, nullptr)) {
-            for (unsigned i = 0; i < replayTicks; ++i)
+            for (unsigned i = 0; i < replayTicks; i++)
                 decodeReplaySample(guestPlayback[i], sharedSamples[i]);
             startReplayPlayback(replayPlayGuest);
         } else {
@@ -424,7 +425,8 @@ void recordReplayTick(const NLCharacterInputFrame& frame, NLEntity* avatar)
             sendReplayRequest(replayRecord, frame.inputIndex);
     }
     ((CopyInput)(image + 0x24D0B0))(&replay[replayCount], &frame);
-    if (++replayCount == replayTicks) {
+    replayCount++;
+    if (replayCount == replayTicks) {
         replayMode = replayNone;
         logMessage("Input replay: captured 90 ticks. F7 plays, F8 dumps.");
     }
@@ -570,7 +572,8 @@ static bool receiveReplayUpload(const Byte* data, int length)
         halves = 0;
         return true;
     }
-    if (++pendingCount == replayTicks) {
+    pendingCount++;
+    if (pendingCount == replayTicks) {
         memcpy(sharedSamples, pendingSamples, sizeof(sharedSamples));
         sharedClipStart = serverReplayStart;
         sharedRecording = upload.recording;
@@ -635,7 +638,7 @@ void checkGuestReplayRequest(NLGameServerController* controller, NLEntity* avata
         const ReplayPoseSample* best = nullptr;
         float error = .01f;
         int32_t nearest = 17;
-        for (unsigned i = 0; i < replayGuestSteps && i < _countof(replayGuestHistory); ++i) {
+        for (unsigned i = 0; i < replayGuestSteps && i < _countof(replayGuestHistory); i++) {
             const ReplayPoseSample& sample = replayGuestHistory[i];
             int32_t steps = (int32_t)(sample.inputIndex - request.inputIndex);
             if (steps < -16 || steps > 16)

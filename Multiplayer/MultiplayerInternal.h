@@ -320,7 +320,7 @@ void removeMissingReplicas(uint64_t (&spawned)[N], const Sample* samples, unsign
             continue;
         unsigned i = 0;
         while (i < count && (samples[i].id | clientOwner) != id)
-            ++i;
+            i++;
         if (i == count) {
             if (entityForID(id))
                 despawnProp(clientSpawner(1), &id);

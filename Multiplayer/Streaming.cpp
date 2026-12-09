@@ -202,7 +202,7 @@ void loadSector(LoadEpisode load, void* session, const Destination* map)
     NLString64 names[2]{};
     const char* text[] = {map->sector.episode, jumpPointForMode(*map)};
 
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2; i++) {
         strcpy_s(names[i].storage, text[i]);
         names[i].string = {names[i].storage, names[i].storage, 64, 64, (uint32_t)strlen(text[i])};
     }
@@ -255,7 +255,7 @@ void clearEpisodeName(NLString* name)
 
             NLVector& listeners = loader->episodeUnloaded.callbacks;
 
-            for (uint32_t i = 0; i < listeners.count; ++i) {
+            for (uint32_t i = 0; i < listeners.count; i++) {
                 const NLCallback callback = ((NLCallback*)listeners.data)[i];
 
                 callback.invoke(callback.receiver);
@@ -387,7 +387,7 @@ void collectEnemy(GameplayFrame& frame, NLEntity* actor, bool arena, bool dynami
         return;
 
     uint64_t id = actor->globalID & ~serverOwner;
-    for (unsigned i = 0; i < frame.enemyCount; ++i)
+    for (unsigned i = 0; i < frame.enemyCount; i++)
         if (frame.enemies[i].id == id)
             return;
 
@@ -418,7 +418,7 @@ void collectEnemies(GameplayFrame& frame, NLServerSession* session)
         NLPreplacedEncounter* arena = owner ? (NLPreplacedEncounter*)componentWithTable(owner, image + 0xD73828) : nullptr;
         if (arena) {
             const NLEncounterCharacterRef* refs = (const NLEncounterCharacterRef*)arena->content->characterRefs.data;
-            for (unsigned i = 0; i < arena->content->characterRefs.count; ++i)
+            for (unsigned i = 0; i < arena->content->characterRefs.count; i++)
                 collectEnemy(frame, entityForID(serverOwner | refs[i].id), true, false);
             frame.arenaEnemyCount = frame.enemyCount;
         }
@@ -430,7 +430,7 @@ void collectEnemies(GameplayFrame& frame, NLServerSession* session)
     for (bool dynamic : {true, false}) {
         if (!dynamic && frame.score.mode == playerLayer::survival)
             break;
-        for (unsigned i = 0; i < roster.count && frame.enemyCount < enemyLimit; ++i)
+        for (unsigned i = 0; i < roster.count && frame.enemyCount < enemyLimit; i++)
             if (actors[i] && isSpawnedActor(actors[i]) == dynamic)
                 collectEnemy(frame, actors[i], false, dynamic);
     }
@@ -445,7 +445,7 @@ bool loadedEnemyArchetype(uint64_t id)
         return false;
     bool mesh = false, character = false, health = false;
     void*** parts = (void***)definition->components.data;
-    for (unsigned i = 0; i < definition->components.count; ++i) {
+    for (unsigned i = 0; i < definition->components.count; i++) {
         mesh |= *parts[i] == image + 0xDB3268;
         character |= *parts[i] == image + 0xDB97C8;
         health |= *parts[i] == image + 0xDC1A88;
@@ -467,7 +467,7 @@ void applyEnemies(const GameplayFrame& frame)
     EnemyModels models{};
     memset(displayRoots, 0, sizeof(displayRoots));
     removeMissingReplicas(spawnedEnemies, frame.enemies, frame.enemyCount);
-    for (unsigned i = 0; i < frame.enemyCount; ++i) {
+    for (unsigned i = 0; i < frame.enemyCount; i++) {
         const EnemyPose& sample = frame.enemies[i];
         if (!propOrActorID(sample.id) || sample.hidden > 1 || sample.meshHidden > 1 || sample.dynamic > 1 ||
             !validPosition(sample.position) || !validRotation(sample.rotation))
@@ -477,7 +477,7 @@ void applyEnemies(const GameplayFrame& frame)
         if (!actor && sample.dynamic && !sample.hidden && loadedEnemyArchetype(sample.archetype))
             actor = spawnReplica(spawnedEnemies, id, sample.archetype);
         if (!actor || actor->archetypeID != sample.archetype || (sample.dynamic && !isSpawnedActor(actor))) {
-            ++models.missing;
+            models.missing++;
             continue;
         }
         // The level's placed Hiss have meshes on the client; GameHealth and
@@ -485,7 +485,7 @@ void applyEnemies(const GameplayFrame& frame)
         NLCharacterMeshState* mesh = (NLCharacterMeshState*)componentWithTable(actor, coreImage + 0x5C3288);
         if (!mesh || (i >= frame.arenaEnemyCount && !componentWithTable(actor, coreImage + animStateVtable) &&
                       !loadedEnemyArchetype(actor->archetypeID))) {
-            ++models.waiting;
+            models.waiting++;
             continue;
         }
         if (sample.dynamic || i < frame.arenaEnemyCount) {
@@ -508,7 +508,7 @@ void applyEnemies(const GameplayFrame& frame)
         if (!!(actor->hideReasons & 4) != !!sample.hidden)
             callCoreMethod(0x126CE0, actor, sample.hidden != 0, 4u, false);
         if (actor->hideReasons) {
-            ++models.hidden;
+            models.hidden++;
             continue;
         }
 
@@ -529,9 +529,9 @@ void applyEnemies(const GameplayFrame& frame)
                 callCoreMethod(0x14FA90, instance);
         }
         if (instance && instance->renderObject && !mesh->invisibleReasons)
-            ++models.rendered;
+            models.rendered++;
         else
-            ++models.waiting;
+            models.waiting++;
     }
     if (frame.score.mode == playerLayer::survival && memcmp(&models, &lastModels, sizeof(models)) != 0) {
         char text[144];

@@ -28,7 +28,7 @@ NLComponent* componentWithTable(NLEntity* entity, const Byte* table)
 {
     NLComponent** components = (NLComponent**)entity->components.data;
 
-    for (uint32_t i = 0; i < entity->components.count; ++i) {
+    for (uint32_t i = 0; i < entity->components.count; i++) {
         if (components[i]->vtable == table)
             return components[i];
     }

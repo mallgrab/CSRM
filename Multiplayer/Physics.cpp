@@ -180,14 +180,14 @@ void trackHeldProps(NLEntity* avatar)
     NLLaunchAbility* launch = (NLLaunchAbility*)componentWithTable(avatar, image + 0xCFE830);
     if (launch) {
         NLLaunchObject** objects = (NLLaunchObject**)launch->launchObjects.data;
-        for (uint32_t i = 0; i < launch->launchObjects.count; ++i)
+        for (uint32_t i = 0; i < launch->launchObjects.count; i++)
             trackHeldProp(objects[i]->propHandle, objects[i]->rigidBodyHandle);
     }
 
     NLShieldAbility* shield = (NLShieldAbility*)componentWithTable(avatar, image + 0xCFA520);
     if (shield) {
         const NLShieldObject* objects = (const NLShieldObject*)shield->heldObjects.data;
-        for (uint32_t i = 0; i < shield->heldObjects.count; ++i)
+        for (uint32_t i = 0; i < shield->heldObjects.count; i++)
             trackHeldProp(objects[i].propHandle, objects[i].rigidBodyHandle);
     }
 }
@@ -220,7 +220,7 @@ bool loadedPropArchetype(uint64_t id)
     bool mesh = false, collision = false;
     void*** components = (void***)archetype->components.data;
 
-    for (uint32_t i = 0; i < archetype->components.count; ++i) {
+    for (uint32_t i = 0; i < archetype->components.count; i++) {
         void* table = *components[i];
 
         mesh |= table == image + 0xDB3268;
@@ -258,14 +258,14 @@ void applyFracture(const GameplayFrame& frame)
             return;
         const NLPropBodyBones& bones = (*mapping)->subMeshes[sample.subMesh];
         unsigned count = 0;
-        for (unsigned i = 0; i < bones.count; ++i) {
+        for (unsigned i = 0; i < bones.count; i++) {
             uint16_t bone = bones.indices[i];
             if (bone != UINT16_MAX && bone >= count)
                 count = bone + 1;
         }
         if (sample.total != count)
             return;
-        for (unsigned i = 0; i < sample.count; ++i)
+        for (unsigned i = 0; i < sample.count; i++)
             for (float v : frame.bones[i].values)
                 if (!(fabsf(v) < 100000))
                     return;
@@ -309,7 +309,7 @@ void applyFracture(const GameplayFrame& frame)
 void applyPropPoses(const GameplayFrame& frame)
 {
     removeMissingReplicas(spawnedProps, frame.props, frame.propCount);
-    for (unsigned i = 0; i < frame.propCount; ++i) {
+    for (unsigned i = 0; i < frame.propCount; i++) {
         const PropPose& sample = frame.props[i];
 
         if (!propOrActorID(sample.id) || sample.body < 0)

@@ -331,7 +331,7 @@ void move(void* instance, Command* command)
             // can miss while the capsule still touches the floor. Use the
             // recorded contact only if the restore agrees with that pose.
             float distanceSq = 0;
-            for (unsigned i = 0; i < 3; ++i) {
+            for (unsigned i = 0; i < 3; i++) {
                 float delta = local.root->world.position[i] - command->startPosition[i];
                 distanceSq += delta * delta;
             }
@@ -403,7 +403,7 @@ void move(void* instance, Command* command)
         memcpy(command->facingTarget, model->facingTarget, sizeof(command->facingTarget));
         local.next = (local.next + 1) % historySize;
         if (local.count < historySize)
-            ++local.count;
+            local.count++;
     }
     // The damage receiver runs on authority. Its animation event supplies
     // both the active pin and a target; the model snapshot alone lacks the event.
@@ -411,7 +411,7 @@ void move(void* instance, Command* command)
         system->animated = authority.hitTarget;
     if (!replay)
         command->animated = system->animated;
-    for (unsigned i = 0; i < sizeof(command->flags); ++i) {
+    for (unsigned i = 0; i < sizeof(command->flags); i++) {
         bool& flag = *(bool*)((Byte*)system + movementFlags[i].offset);
         liveFlags[i] = flag;
         if (replay)
@@ -427,7 +427,7 @@ void move(void* instance, Command* command)
         if (!replay)
             command->flags[i] = flag;
     }
-    for (unsigned i = 0; i < sizeof(command->switches); ++i) {
+    for (unsigned i = 0; i < sizeof(command->switches); i++) {
         bool*& input = *(bool**)((Byte*)system + switchOffsets[i]);
         if (replay) {
             liveSwitches[i] = input;
@@ -497,9 +497,9 @@ void move(void* instance, Command* command)
         memcpy(model->facingTarget, liveFacingTarget, sizeof(liveFacingTarget));
         system->direction = direction;
         system->length = length;
-        for (unsigned i = 0; i < sizeof(command->flags); ++i)
+        for (unsigned i = 0; i < sizeof(command->flags); i++)
             *(bool*)((Byte*)system + movementFlags[i].offset) = liveFlags[i];
-        for (unsigned i = 0; i < sizeof(command->switches); ++i)
+        for (unsigned i = 0; i < sizeof(command->switches); i++)
             *(bool**)((Byte*)system + switchOffsets[i]) = liveSwitches[i];
     } else if (known && authority.hit) {
         system->animated = liveTarget;
@@ -555,7 +555,7 @@ void captureAnimationMotion(void* self)
 
 Byte* pin(const Node* nodes, uint32_t count, uint32_t type, const char* name, Byte* game, bool value = false)
 {
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; i++) {
         if (nodes[i].type != type)
             continue;
 
@@ -601,7 +601,7 @@ void receiveAbilities(const WorldAbilityMotion& state)
     }
     local.authority = state;
     if (local.abilityLogic)
-        for (unsigned i = 0; i < 7; ++i)
+        for (unsigned i = 0; i < 7; i++)
             local.abilityLogic[1116 + 12*i] = (state.unlocks >> i) & 1;
 }
 
@@ -612,7 +612,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     detach();
     NLComponent** components = (NLComponent**)avatar->components.data;
     NLComponent* blueprintState = nullptr;
-    for (uint32_t i = 0; i < avatar->components.count; ++i)
+    for (uint32_t i = 0; i < avatar->components.count; i++)
         if (components[i]->vtable == core + 0x5AD170)
             blueprintState = components[i];
 
@@ -648,7 +648,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     const uint32_t inputLogic = crc("AbilityInputLogicComponentState", 0);
     constexpr unsigned componentCount = sizeof(movementComponents) / sizeof(movementComponents[0]);
     uint32_t destinations[componentCount * 2];
-    for (unsigned i = 0; i < componentCount; ++i) {
+    for (unsigned i = 0; i < componentCount; i++) {
         char name[80];
         sprintf_s(name, "%sState", movementComponents[i].name);
         destinations[2*i] = crc(movementComponents[i].name, 0);
@@ -666,7 +666,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     void* animationInput = nullptr;
     void* abilityAnimationInput = nullptr;
     NLComponent* fall = nullptr;
-    for (uint32_t i = 0; i < nodes.count; ++i) {
+    for (uint32_t i = 0; i < nodes.count; i++) {
         const Node& node = storage[i];
         Byte* info = *(Byte**)(node.flow + 8);
         NLComponent* state = (NLComponent*)(node.flow + *(int*)(info + 20));
@@ -686,7 +686,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
         else if (node.type == crc("AbilityJumpComponentState", 0)) local.jump = state;
         else if (node.type == crc("MovementSystemComponentState", 0)) local.system = (MovementInputs*)state;
         else if (node.type == crc("MovementSystemComponent", 0)) systemFlow = node.flow;
-        for (unsigned j = 0; j < sizeof(abilities) / sizeof(*abilities); ++j)
+        for (unsigned j = 0; j < sizeof(abilities) / sizeof(*abilities); j++)
             if (node.type == abilities[j])
                 local.abilities[j] = state;
     }
@@ -730,7 +730,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     for (uint32_t i = blueprint->inheritance.count; i-- > 0;) {
         const NLVector& table = bases[i]->server.resolved;
         Connection* entries = (Connection*)table.data;
-        for (uint32_t j = 0; j < table.count; ++j) {
+        for (uint32_t j = 0; j < table.count; j++) {
             Connection& edge = entries[j];
             // P7 routes the melee-hit animation event to CreateDamage. Only
             // authority handles hits; the owner's mixer still plays the strike.
@@ -752,7 +752,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     }
     local.game = game;
     local.controller = controller;
-    for (unsigned i = 0; i < flagCount; ++i)
+    for (unsigned i = 0; i < flagCount; i++)
         local.flagSource[i] = pin(storage, nodes.count, crc(movementFlags[i].producer, 0), movementFlags[i].output, game, true);
     uint32_t facing = crc("FacingTargetComponentState", 0);
     local.shieldActive = pin(storage, nodes.count, crc("AbilityForwardShieldComponentState", 0), "m_out_bIsActive", game, true);
@@ -813,11 +813,11 @@ static void loadPredictedFrame(NLStreamingManager* manager, uint32_t frame, cons
         return;
     }
     NLVector movement{all, 0, maxReconciled, 2}, remaining{rest, 0, selected.count, 2};
-    for (uint32_t i = 0; i < selected.count; ++i) {
+    for (uint32_t i = 0; i < selected.count; i++) {
         uint32_t id = ((uint32_t*)selected.data)[i];
         unsigned j = 0;
         while (j < count && ids[j] != id)
-            ++j;
+            j++;
         if (j == count)
             rest[remaining.count++] = id;
         // Restore the physical state. The live ability machines already ran
@@ -859,7 +859,7 @@ static void reconcileMovement(NLMultiplayerClient* client)
         return;
 
     float delta[3], distanceSq = 0;
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < 3; i++) {
         delta[i] = before.position[i] - root->world.position[i];
         distanceSq += delta[i] * delta[i];
     }
@@ -867,7 +867,7 @@ static void reconcileMovement(NLMultiplayerClient* client)
         local.remaining = 0;
     } else if (distanceSq > 0.000001f) {
         float errorSq = 0;
-        for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned i = 0; i < 3; i++) {
             float previous = local.remaining && local.visualTeleport == teleport ? local.visualError[i] : 0;
             local.visualError[i] = previous + delta[i];
             errorSq += local.visualError[i] * local.visualError[i];
@@ -898,13 +898,13 @@ static void renderCorrectedMovement(NLInGameState* state, const uint32_t* action
     float* follow[] = {(float*)((Byte*)camera->tailCamera + 192), (float*)((Byte*)camera->tailCamera + 240),
                        (float*)((Byte*)camera->firstPersonCamera + 96), (float*)((Byte*)camera->firstPersonCamera + 144)};
     float saved[4][3];
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < 4; i++) {
         memcpy(saved[i], follow[i], sizeof(saved[i]));
-        for (unsigned j = 0; j < 3; ++j)
+        for (unsigned j = 0; j < 3; j++)
             follow[i][j] += local.visualError[j];
     }
     update(state, action);
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 4; i++)
         memcpy(follow[i], saved[i], sizeof(saved[i]));
 
     // A stationary mesh may have unsubscribed from variable updates. Publish
@@ -916,7 +916,7 @@ static void renderCorrectedMovement(NLInGameState* state, const uint32_t* action
         const NLTransform* current = mesh->currentWorld;
         const NLTransform* previous = mesh->previousWorld;
         NLTransform now = *current, last = previous ? *previous : *current;
-        for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned i = 0; i < 3; i++) {
             now.position[i] += local.visualError[i];
             last.position[i] += local.visualError[i];
         }

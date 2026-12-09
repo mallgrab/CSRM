@@ -254,7 +254,7 @@ NLManagerMask networkedLayers(NLWorldFacade* facade, const NLManagerMask& enable
     // 114,488 Research scenery objects in a single reliable frame.
     NLManagerMask layers = enabled;
 
-    for (unsigned id = 0; id < _countof(facade->managers); ++id) {
+    for (unsigned id = 0; id < _countof(facade->managers); id++) {
         const uint64_t bit = 1ULL << (id % 64);
         NLStreamingManager* manager = facade->managers[id];
 
@@ -269,11 +269,11 @@ bool appendPageControls(NLResourceHandler* handler, std::string& document, const
 {
     NLPageResource** resources = (NLPageResource**)handler->pageResources.data;
 
-    for (uint32_t i = 0; i < handler->pageResources.count; ++i) {
+    for (uint32_t i = 0; i < handler->pageResources.count; i++) {
         NLPageResource* resource = resources[i];
         NLPageResourceEntry* files = (NLPageResourceEntry*)resource->files.data;
 
-        for (uint32_t j = 0; resource->data && j < resource->files.count; ++j) {
+        for (uint32_t j = 0; resource->data && j < resource->files.count; j++) {
             const NLPageResourceEntry& file = files[j];
 
             if (file.streamedID != UINT64_MAX || strcmp(file.path.string.text, path) != 0)
@@ -318,7 +318,7 @@ static void anticipateCameraObstruction(Byte* tail, const float* pivot, const fl
         return;
 
     float arm[3], lengthSq = 0;
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < 3; i++) {
         arm[i] = rayEnd[i] - pivot[i];
         lengthSq += arm[i] * arm[i];
     }
@@ -336,7 +336,7 @@ static void anticipateCameraObstruction(Byte* tail, const float* pivot, const fl
     constexpr float ahead[] = {3.0f, 1.5f}; // 100 ms and 50 ms at 30 Hz
     for (float steps : ahead) {
         float nextPivot[3], nextEye[3];
-        for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned i = 0; i < 3; i++) {
             float shift = (current[i] - previous[i]) * steps;
             nextPivot[i] = pivot[i] + shift;
             // The native ray ends 0.2 units short of the desired eye.
@@ -542,7 +542,7 @@ void restartPlacedEncounter(NLEntity* entity, NLPreplacedEncounter* encounter, N
 void revealEncounterCharacters(const NLVector& characters)
 {
     const auto* refs = (const NLEncounterCharacterRef*)characters.data;
-    for (uint32_t i = 0; i < characters.count; ++i) {
+    for (uint32_t i = 0; i < characters.count; i++) {
         NLEntity* actor = entityForID(serverOwner | refs[i].id);
         if (actor && (actor->hideReasons & 4))
             callCoreMethod(0x126CE0, actor, false, 4u, false);

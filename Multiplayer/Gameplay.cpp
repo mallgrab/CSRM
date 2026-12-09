@@ -17,7 +17,7 @@ uint32_t simulationFrame;
 
 static void collectGameplay(float deltaTime)
 {
-    ++simulationFrame;
+    simulationFrame++;
 
     GameplayFrame frame{};
     frame.version = gameplayVersion;
@@ -31,7 +31,7 @@ static void collectGameplay(float deltaTime)
     NLPlayerStatus* campaignStatus = nullptr;
     NLGameInventory* campaignInventory = nullptr;
 
-    for (int slot = 0; slot < playerLimit; ++slot) {
+    for (int slot = 0; slot < playerLimit; slot++) {
         NLEntity* avatar = avatarForSlot(serverOwner, slot);
 
         if (!avatar)
@@ -65,7 +65,7 @@ static void collectGameplay(float deltaTime)
             motion.input = controller->input.inputIndex;
             motion.teleport = transform->teleportSequence;
             motion.unlocks = 0x80;
-            for (unsigned i = 0; i < 7; ++i)
+            for (unsigned i = 0; i < 7; i++)
                 motion.unlocks |= (logic[1116 + 12*i] != 0) << i;
             motion.shield = **(const Byte**)(logic + 352);
             motion.compelling = **(const Byte**)(logic + 608);

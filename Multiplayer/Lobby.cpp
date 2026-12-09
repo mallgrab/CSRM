@@ -209,7 +209,7 @@ bool prepareMenu(HMODULE plugin)
     setupHtml.replace(index, sizeof(marker) - 1, config + "false}");
     lobbyHtml.replace(index, sizeof(marker) - 1, config + "true}");
 
-    for (int survival = 0; hosting && survival < 2; ++survival) {
+    for (int survival = 0; hosting && survival < 2; survival++) {
         std::string& controls = travelControls[survival];
         controls = "<aside style='position:absolute;right:8%;top:10%;z-index:100;color:white;font:2.4vh Arial'>"
             "<style>#lan-sectors button,#lan-travel{background:#242424;color:white;border:1px solid #aaa;"
@@ -665,7 +665,7 @@ bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWind
     const wchar_t* mode = nullptr;
     bool autoJoin = false;
 
-    for (int i = 1; i < count; ++i) {
+    for (int i = 1; i < count; i++) {
         const wchar_t* arg = args[i];
 
         if (!_wcsicmp(arg, L"-csrm-host"))

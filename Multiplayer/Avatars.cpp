@@ -38,7 +38,7 @@ void selectPlayerAvatars(NLServerSession* session)
             uint32_t i = 0;
 
             while (i < sources.count && ids[i] != guestID)
-                ++i;
+                i++;
 
             bool added = i == sources.count && i < sources.capacity && i < 4;
 
@@ -53,7 +53,7 @@ void selectPlayerAvatars(NLServerSession* session)
 
         NLEntity* avatars[] = {host, guest};
 
-        for (int slot = 0; slot < playerLimit; ++slot) {
+        for (int slot = 0; slot < playerLimit; slot++) {
             if (!respawns[slot].placed) {
                 if (NLTransformComponent* root = entityTransform(avatars[slot])) {
                     respawns[slot].spawn = root->world;

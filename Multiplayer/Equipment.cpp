@@ -24,7 +24,7 @@ static bool loadedWeaponArchetype(uint64_t id)
     if (definition) {
         void*** parts = (void***)definition->components.data;
 
-        for (uint32_t i = 0; i < definition->components.count; ++i) {
+        for (uint32_t i = 0; i < definition->components.count; i++) {
             if (*parts[i] == image + 0xDC0A50) // content::GameWeaponComponent
                 return true;
         }
@@ -35,7 +35,7 @@ static bool loadedWeaponArchetype(uint64_t id)
 
 void applyEquippedWeapons(const GameplayFrame& frame)
 {
-    for (int slot = 0; slot < playerLimit; ++slot) {
+    for (int slot = 0; slot < playerLimit; slot++) {
         const EquippedWeapon& equipped = frame.equipment[slot];
         NLEntity* avatar = avatarForSlot(clientOwner, slot);
         NLGameInventory* inv = nullptr;

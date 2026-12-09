@@ -39,7 +39,7 @@ void startModeRound(NLServerSession* session, NLEntity* host, NLEntity* guest)
 
     NLServerPlayer* players = (NLServerPlayer*)session->players.data;
 
-    for (int i = 0; i < playerLimit; ++i) {
+    for (int i = 0; i < playerLimit; i++) {
         int slot = players[i].slot;
         NLServerController* controller = players[i].controller;
         NLEntity* avatar = host;
@@ -55,7 +55,7 @@ void startModeRound(NLServerSession* session, NLEntity* host, NLEntity* guest)
         uint32_t j = 0;
 
         while (j < rules->players.count && joined[j] != controller)
-            ++j;
+            j++;
 
         if (j == rules->players.count)
             callCoreMethod(0x80D60, rules, controller);
@@ -85,7 +85,7 @@ void startModeRound(NLServerSession* session, NLEntity* host, NLEntity* guest)
 
 static void placeSurvivalPlayers(NLServerSession* session, const NLTransform& floor)
 {
-    for (int slot = 0; slot < playerLimit; ++slot) {
+    for (int slot = 0; slot < playerLimit; slot++) {
         NLServerController* controller = serverController(session, slot);
 
         if (!controller)
@@ -200,7 +200,7 @@ void updateModeRound(NLServerSession* session, RoundScore& score, float deltaTim
     NLDeathmatchRules* dm = (NLDeathmatchRules*)instance;
     NLSurvivalRules* survival = (NLSurvivalRules*)instance;
 
-    for (int slot = 0; slot < playerLimit; ++slot) {
+    for (int slot = 0; slot < playerLimit; slot++) {
         PlayerRespawn& player = respawns[slot];
 
         if (!player.died)
@@ -285,7 +285,7 @@ void updateModeRound(NLServerSession* session, RoundScore& score, float deltaTim
     else
         score.finished = roundState.finished;
 
-    for (int slot = 0; slot < playerLimit; ++slot) {
+    for (int slot = 0; slot < playerLimit; slot++) {
         score.kills[slot] = board->entries[slot].kills;
         score.deaths[slot] = board->entries[slot].deaths;
     }
