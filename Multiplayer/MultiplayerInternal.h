@@ -131,6 +131,7 @@ constexpr size_t serverQueueInput = 0xC3CC73, serverQueueInputSlot = 0xD7F110;
 
 
 constexpr size_t hudUpdate = 0x58EC60, hudBind = 0x58D2B0, hudUpdateSlot = 0xD890C0, hudBindSlot = 0xD890C8;
+constexpr size_t postGameEventSlot = 0xCDC3A0, postGameEventEntry = 0x195E70; // entry in coregame
 
 constexpr size_t teleportSlot = 0xCDC400, jumpPointTeleportReturn = 0x4247F0;
 
@@ -519,6 +520,7 @@ void updateLoading(NLLoadingState* state, float deltaTime);
 void loadPlayerLayerFrame(NLStreamingManager* manager, uint32_t from, float fraction, uint32_t to,
                           const NLLoadFilter* filter, int role);
 void bindHudDeathPin();
+bool postLanGameEvent(NLEntity* owner, const char* event);
 void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* health, NLGameInventory* inventory);
 void showRoundScore(NLHudPage* hud, const RoundScore& score);
 void updateHealthEffect(NLHudPage* hud, HealthEffect effect);

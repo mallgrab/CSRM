@@ -17,7 +17,6 @@ constexpr size_t saveSlotFormat = 0xD20EE0;
 constexpr size_t loadStreamingFrameSlot = streamingManagerVtable + 0xF0;
 constexpr size_t buildDeltaSlot = 0xCDCC28, applyDeltaSlot = 0xCDCB00;
 constexpr size_t openArchiveSlot = 0xCDF288, selectAvatarsSlot = 0xCDBBD8;
-constexpr size_t presentSlot = 0xCDD718;
 constexpr size_t instanceMutexSlot = 0xCDF588;
 constexpr size_t enableManagerSlot = 0xCDCBD8, serverActionSlot = 0xCDB078;
 constexpr size_t reconcileSlot = multiplayerClientVtable + 288;
@@ -128,6 +127,7 @@ bool install()
     if (!lobby::validateHooks() || at<OpenArchive>(openArchiveSlot) != openArchive || at<SelectAvatars>(selectAvatarsSlot) != selectAvatars ||
         memcmp(image + predictions::clientInputLengthBranch, predictions::skipInputLength, sizeof(predictions::skipInputLength)) != 0 ||
         at<uint16_t>(predictions::jumpUpdateBranch) != 0x7A75 || at<void*>(predictions::movementAnimationSetupSlot) != image + 0x31B230 ||
+        (hosting && (!validateHostAnimationPrediction() || at<const Byte*>(postGameEventSlot) != coreImage + postGameEventEntry)) ||
         at<Teleport>(teleportSlot) != teleport || at<InterpolateBone>(interpolateBoneSlot) != interpolateBone ||
         at<AIFrame>(aiEndFrameSlot) != updateEndOfFrame || at<WaitForAIJobs>(aiWaitSlot) != waitForAIJobs ||
         at<WorldBaseline>(worldBaselineSlot) != createWorldBaseline ||
@@ -197,11 +197,13 @@ bool install()
     WritableRegion placement(teleportSlot, sizeof(Teleport));
     WritableRegion input(serverQueueInputSlot, serverReadInputSlot - serverQueueInputSlot + sizeof(&readServerInput));
     WritableRegion animationSetup(predictions::movementAnimationSetupSlot, sizeof(void*));
+    WritableRegion animationPrediction(animationPredictionSlot, sizeof(&setHostAnimationPrediction), coreImage);
     WritableRegion abilityRole(predictions::networkRoleSlot, predictions::isClientSlot + sizeof(void*) - predictions::networkRoleSlot);
     WritableRegion inputLength(predictions::clientInputLengthBranch, sizeof(predictions::skipInputLength), image, PAGE_EXECUTE_READWRITE);
     WritableRegion jumpSetup(predictions::abilityStart, predictions::abilityBytes, image, PAGE_EXECUTE_READWRITE);
     WritableRegion timeline(setupTimelineSlot, sizeof(&setupLanTimeline));
     WritableRegion hudMethods(hudUpdateSlot, sizeof(&updateGuestHud));
+    WritableRegion gameEvents(postGameEventSlot, sizeof(&postLanGameEvent));
 
     WritableRegion layerFrames(loadStreamingFrameSlot, sizeof(loadStreamingFrame) + sizeof(LoadPredictedFrame), netImage);
     WritableRegion createDelta(buildDeltaSlot, sizeof(BuildDelta));
@@ -213,7 +215,8 @@ bool install()
         !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !breaks.writable || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
         !archives.writable || !avatars.writable || !placement.writable ||
-        !input.writable || !animationSetup.writable || !inputLength.writable || !jumpSetup.writable || !timeline.writable || !hudMethods.writable || !layerFrames.writable || !createDelta.writable || !readDelta.writable)
+        !input.writable || !animationSetup.writable || (hosting && (!animationPrediction.writable || !gameEvents.writable)) ||
+        !inputLength.writable || !jumpSetup.writable || !timeline.writable || !hudMethods.writable || !layerFrames.writable || !createDelta.writable || !readDelta.writable)
         return false;
 
     const size_t latencySlot = hosting ? networkServerStartSlot : networkClientConnectSlot;
@@ -254,6 +257,8 @@ bool install()
         disableFrameRendering();
 
     if (hosting) {
+        at<decltype(&postLanGameEvent)>(postGameEventSlot) = &postLanGameEvent;
+        *(decltype(&setHostAnimationPrediction)*)(coreImage + animationPredictionSlot) = &setHostAnimationPrediction;
         *(RPCCallerIndex*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
         at<BreakEvents>(0xCDBC88) = &rememberBreak;
         at<void (*)(NLServerLoadingState*, float)>(serverLoadingTickSlot) = &updateServerLoading;

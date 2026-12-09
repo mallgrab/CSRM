@@ -415,6 +415,30 @@ bool suppressFallCameraOffset(float& remaining, bool falling, bool useNativeOffs
 
 static InterpolateBone retailInterpolateBone;
 static thread_local HostCameraState cameraSample;
+static thread_local bool suppressHostCameraBone;
+
+using SetAnimationPrediction = void (*)(NLComponent*, bool);
+using EnableParameterWriting = void (*)(void*, bool);
+static EnableParameterWriting enableParameterWriting;
+constexpr size_t retailAnimationPrediction = 0x5475F5;
+
+bool validateHostAnimationPrediction()
+{
+    enableParameterWriting = (EnableParameterWriting)GetProcAddress(GetModuleHandleW(L"puppet_rmdwin7_f.dll"),
+        "?enableWriting@ControlParameters@puppet@@QEAAX_N@Z");
+    return enableParameterWriting && *(const Byte**)(coreImage + animationPredictionSlot) ==
+                                      coreImage + retailAnimationPrediction;
+}
+
+void setHostAnimationPrediction(NLComponent* state, bool enabled)
+{
+    ((SetAnimationPrediction)(coreImage + retailAnimationPrediction))(state, enabled);
+    if (state->instance && state->owner->globalID == (clientOwner | playerLayer::jesse)) {
+        // Possession can enable prediction after the replica's mixer was created.
+        if (void* parameters = *(void**)((Byte*)state->instance + 64))
+            enableParameterWriting(parameters, state->networkUpdateState == 1);
+    }
+}
 
 static void interpolateCameraBone(const void* storage, NLTransform* bone, unsigned index, float fraction)
 {
@@ -423,7 +447,19 @@ static void interpolateCameraBone(const void* storage, NLTransform* bone, unsign
     if (slot < 0) {
         retailInterpolateBone(storage, bone, index, fraction);
     } else if (hosting) {
-        retailInterpolateBone(storage, bone, index, fraction);
+        if (slot == 0) {
+            suppressHostCameraBone = false;
+            if (followedAvatar == (clientOwner | playerLayer::jesse)) {
+                NLEntity* avatar = entityForID(serverOwner | playerLayer::jesse);
+                const Byte* movement = avatar ? (const Byte*)componentWithTable(avatar, image + 0xD66B80) : nullptr;
+                // Keep the old locomotion camera offset. Animated movement and Slam keep their bone samples.
+                suppressHostCameraBone = movement && *(const int*)(movement + 576) != 4 && !movement[264];
+            }
+        }
+        if (suppressHostCameraBone)
+            *bone = {{0, 0, 0, 1}, {}};
+        else
+            retailInterpolateBone(storage, bone, index, fraction);
         cameraSample.bones[slot] = *bone;
         if (slot == 1) {
             AcquireSRWLockExclusive(&frameLock);

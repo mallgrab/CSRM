@@ -47,10 +47,10 @@ static void collectGameplay(float deltaTime)
         if (slot == 0) {
             campaignStatus = status;
         } else if (status && campaignStatus) {
-            // Level scripts address Player (the campaign Jesse). Share the
-            // scripted mode and override, but let each Jesse enter action on her own input.
-            if (status->scriptMode != campaignStatus->scriptMode)
-                callStateMethod(0x4CE7C0, status, campaignStatus->scriptMode);
+            // Story updates the combat return mode but leaves the action return mode unchanged.
+            const int mode = campaignStatus->returnMode;
+            if ((mode == 1 || mode == 2 || mode == 4) && status->returnMode != mode)
+                callStateMethod(0x4CE7C0, status, mode);
 
             if (status->overrideMode != campaignStatus->overrideMode)
                 callStateMethod(0x4CE990, status, campaignStatus->overrideMode, campaignStatus->overrideMode >= 0);

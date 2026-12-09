@@ -1,4 +1,5 @@
 #include "MultiplayerInternal.h"
+#include <intrin.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -59,6 +60,19 @@ void bindHudDeathPin()
         if (pin->showDeath == (void (*)(NLComponent*))(image + 0x412A00))
             pin->showDeath = &onHudDeath;
     }
+}
+
+bool postLanGameEvent(NLEntity* owner, const char* event)
+{
+    // Both server avatars emit these campaign events, but their effects render on the host.
+    if (_ReturnAddress() == image + 0x34CAF4 && owner && owner->globalID == (serverOwner | playerLayer::guestJesse)) {
+        const char* name = strrchr(event, '\\') + 1; // The native helper prepends "global_events\\".
+        if (!strcmp(name, "health_low") || !strcmp(name, "health_critical") ||
+            !strcmp(name, "exit_health_low") || !strcmp(name, "exit_health_critical"))
+            return false;
+    }
+
+    return ((decltype(&postLanGameEvent))(coreImage + postGameEventEntry))(owner, event);
 }
 
 void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* health, NLGameInventory* inventory)
