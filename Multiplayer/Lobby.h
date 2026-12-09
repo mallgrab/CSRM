@@ -38,11 +38,15 @@ struct Destination {
     const char* label;
 };
 
+typedef void (*ClearString)(NLString*);
+typedef const NLClientSession* (*GetGameSession)(const NLGameClient*);
+typedef bool (*ReadyForBindings)(const NLPage*);
+
 extern bool hosting;
 extern std::atomic<playerLayer::Mode> activeMode;
-extern void (*clearString)(NLString*);
-extern const NLClientSession* (*gameSession)(const NLGameClient*);
-extern bool (*readyForBindings)(const NLPage*);
+extern ClearString clearString;
+extern GetGameSession gameSession;
+extern ReadyForBindings readyForBindings;
 
 const Destination* findDestination(const char* world, const char* episode);
 const Destination* findTravelDestination(const char* sector, const char* jumpPoint);

@@ -91,12 +91,15 @@ thread_local bool readingReplayQueue;
 using SerializeInput = bool (*)(NLCharacterInputFrame*, NLStream*);
 using CopyInput = NLCharacterInputFrame* (*)(NLCharacterInputFrame*, const NLCharacterInputFrame*);
 using ReadLookAxis = float (*)(void*, int, bool);
+typedef void (*BeginFrame)(void* renderer);
+typedef void (*SerializeInputBuffer)(void*, NLStream*);
+typedef void (*ReadInputRing)(void*, void*, int);
 SerializeInput serializeInput;
 SerializeInput deserializeInput;
 ReadLookAxis readLookAxis;
-void (*beginFrame)(void*);
-void (*serializeInputBuffer)(void*, NLStream*);
-void (*readInputRing)(void*, void*, int);
+BeginFrame beginFrame;
+SerializeInputBuffer serializeInputBuffer;
+ReadInputRing readInputRing;
 thread_local const NLCharacterInputFrame* serverReplayInput;
 
 ReplayHudStatus replayHudStatus()
@@ -727,15 +730,15 @@ bool installInputReplay()
 
     serializeInput = at<SerializeInput>(serializeInputSlot);
     deserializeInput = at<SerializeInput>(deserializeInputSlot);
-    serializeInputBuffer = at<decltype(serializeInputBuffer)>(serializeInputBufferSlot);
-    readInputRing = *(decltype(readInputRing)*)(coreImage + readInputRingSlot);
-    beginFrame = at<decltype(beginFrame)>(beginFrameSlot);
+    serializeInputBuffer = at<SerializeInputBuffer>(serializeInputBufferSlot);
+    readInputRing = *(ReadInputRing*)(coreImage + readInputRingSlot);
+    beginFrame = at<BeginFrame>(beginFrameSlot);
     readLookAxis = at<ReadLookAxis>(readLookAxisSlot);
     at<SerializeInput>(serializeInputSlot) = &serializeReplayInput;
     at<SerializeInput>(deserializeInputSlot) = &deserializeReplayInput;
-    at<decltype(serializeInputBuffer)>(serializeInputBufferSlot) = &writeReplayInputBuffer;
-    *(decltype(readInputRing)*)(coreImage + readInputRingSlot) = &readReplayInputRing;
-    at<decltype(beginFrame)>(beginFrameSlot) = &beginReplayFrame;
+    at<SerializeInputBuffer>(serializeInputBufferSlot) = &writeReplayInputBuffer;
+    *(ReadInputRing*)(coreImage + readInputRingSlot) = &readReplayInputRing;
+    at<BeginFrame>(beginFrameSlot) = &beginReplayFrame;
     at<ReadLookAxis>(readLookAxisSlot) = &readReplayLookAxis;
     return true;
 }

@@ -68,7 +68,7 @@ void bindPropRenderPin()
     if (index >= 0) {
         struct RenderPin {
             unsigned char reserved[112];
-            decltype(updateRenderOutputPins) render;
+            UpdateRenderOutputPins render;
         };
         RenderPin* pin = (RenderPin*)at<PinAt>(0xCDE478)(type, index);
         if (pin->render == updateRenderOutputPins)

@@ -182,7 +182,7 @@ void handleInGameAction(NLInGameState* inGame, const uint32_t* action)
         float deltaTime = *(float*)(*at<Byte**>(clientTimeSlot) + 72);
         if (const NLCharacterInputFrame* frame = replayInput())
             showReplayView(*frame);
-        predictions::render(inGame, action, (decltype(&handleInGameAction))(image + inGameAction),
+        predictions::render(inGame, action, (InGameAction)(image + inGameAction),
                             at<NLPlayerCameraRig*>(playerCameraState), deltaTime, !hosting);
     } else {
         callStateMethod(inGameAction, inGame, action);

@@ -34,57 +34,56 @@ Byte* physicsImage;
 bool forceWindowed;
 Mutex originalMutex;
 NamedMutex namedMutex;
-int (*rpcCallerIndex)(const void* context);
+RPCCallerIndex rpcCallerIndex;
 std::atomic_uint loadedPlayers{0};
 ServerAction sendServerAction;
 ClientAction sendClientAction;
-bool (*serverRunning)(const NLGameServer* server);
+ServerRunning serverRunning;
 AIFrame updateEndOfFrame;
-void (*waitForAIJobs)(NLBonsaiManager* manager);
+WaitForAIJobs waitForAIJobs;
 WorldBaseline createWorldBaseline;
 EnableManager enableManager;
-void (*sendManagerReady)(NLNetworkClient* client, Byte manager);
+SendManagerReady sendManagerReady;
 BuildDelta buildDelta;
 ApplyDelta applyDelta;
 LoadStreamingFrame loadStreamingFrame;
 OpenArchive openArchive;
-void* (*allocateGameMemory)(size_t size, size_t alignment);
-NLBufferedMemoryFile* (*makeMemoryFile)(NLBufferedMemoryFile* file, const char* bytes, size_t size);
-NLGlobalIDMap* (*globalIDMap)();
-void* (*findObject)(const NLGlobalIDMap* map, const uint64_t* id);
-bool (*avatarSelectionFinished)(const NLClientSession* session);
-NLClientController* (*playerController)(NLClientSession* session);
-NLEntity* (*avatarObject)(NLClientController* controller);
-void (*copyOwnership)(uint64_t*, const uint64_t*);
-NLServerController* (*serverController)(NLServerSession* session, int slot);
-int (*serverPlayerCount)(const NLServerSession* session);
-void (*bindAvatar)(NLServerController* controller, const uint32_t* instanceHandle);
-void (*selectAvatars)(NLServerSession* session);
+AllocateGameMemory allocateGameMemory;
+MakeMemoryFile makeMemoryFile;
+GetGlobalIDMap globalIDMap;
+FindObject findObject;
+AvatarSelectionFinished avatarSelectionFinished;
+GetClientController playerController;
+GetAvatarObject avatarObject;
+CopyOwnership copyOwnership;
+GetServerController serverController;
+GetServerPlayerCount serverPlayerCount;
+BindAvatar bindAvatar;
+SelectAvatars selectAvatars;
 uint64_t spawnedEnemies[enemyLimit];
 EnemyModels lastModels;
 uint32_t displayRoots[enemyLimit];
-void (*initializePhysics)();
-void (*updateRenderOutputPins)(NLDynamicCollision*);
+InitializePhysics initializePhysics;
+UpdateRenderOutputPins updateRenderOutputPins;
 BreakEvents syncBreakEvents;
-size_t (*bodyCount)(const NLCollisionPackage*);
-uint16_t (*getBodyLayer)(const NLCollisionPackage*, int);
-void (*setBodyLayer)(NLCollisionPackage*, int, uint16_t);
-bool (*getBodyGravity)(const NLCollisionPackage*, int);
-void (*setBodyGravity)(NLCollisionPackage*, int, bool);
-NLTransform* (*getPivot)(const NLCollisionPackage*, NLTransform* result, int body);
-NLTransform* (*getPackageRoot)(const NLCollisionPackage*, NLTransform* result, float fraction);
-void (*setPivot)(NLCollisionPackage*, int body, const NLTransform* pose);
+GetBodyCount bodyCount;
+GetBodyLayer getBodyLayer;
+SetBodyLayer setBodyLayer;
+GetBodyGravity getBodyGravity;
+SetBodyGravity setBodyGravity;
+GetPivot getPivot;
+GetPackageRoot getPackageRoot;
+SetPivot setPivot;
 Teleport teleport;
-void (*setPreviousWorldTransform)(NLTransformComponent*, const NLTransform*);
-void (*setWorldTransform)(NLTransformComponent*, const NLTransform*);
-void* (*clientSpawner)(int role);
-void (*spawnProp)(void* spawner, const uint64_t* entityID, const uint64_t* archetype);
-void (*despawnProp)(void* spawner, const uint64_t* entityID);
-void (*setItemHolder)(NLItemState*, uint32_t);
-void (*equipItem)(NLItemState*);
-void* (*streamedResourceType)(const void*);
-bool (*readyResource)(const void*);
-bool (*instantiated)(const NLEntity*);
+SetWorldTransform setPreviousWorldTransform, setWorldTransform;
+GetClientSpawner clientSpawner;
+SpawnProp spawnProp;
+DespawnProp despawnProp;
+SetItemHolder setItemHolder;
+EquipItem equipItem;
+StreamedResourceType streamedResourceType;
+ReadyResource readyResource;
+Instantiated instantiated;
 LoadEpisode serverLoadEpisode, clientLoadEpisode;
 
 bool pointsToEntry(size_t slot, size_t entry)
@@ -125,25 +124,25 @@ bool install()
         if (memcmp(image + role, skipClientJump, sizeof(skipClientJump)) != 0)
             return false;
 
-    if (!lobby::validateHooks() || at<OpenArchive>(openArchiveSlot) != openArchive || at<decltype(selectAvatars)>(selectAvatarsSlot) != selectAvatars ||
+    if (!lobby::validateHooks() || at<OpenArchive>(openArchiveSlot) != openArchive || at<SelectAvatars>(selectAvatarsSlot) != selectAvatars ||
         memcmp(image + predictions::clientInputLengthBranch, predictions::skipInputLength, sizeof(predictions::skipInputLength)) != 0 ||
         at<uint16_t>(predictions::jumpUpdateBranch) != 0x7A75 || at<void*>(predictions::movementAnimationSetupSlot) != image + 0x31B230 ||
         at<Teleport>(teleportSlot) != teleport || at<InterpolateBone>(interpolateBoneSlot) != interpolateBone ||
-        at<AIFrame>(aiEndFrameSlot) != updateEndOfFrame || at<decltype(waitForAIJobs)>(aiWaitSlot) != waitForAIJobs ||
+        at<AIFrame>(aiEndFrameSlot) != updateEndOfFrame || at<WaitForAIJobs>(aiWaitSlot) != waitForAIJobs ||
         at<WorldBaseline>(worldBaselineSlot) != createWorldBaseline ||
-        at<decltype(sendManagerReady)>(managerReadySlot) != sendManagerReady ||
+        at<SendManagerReady>(managerReadySlot) != sendManagerReady ||
         at<ClientAction>(clientActionSlot) != sendClientAction ||
         !pointsToEntry(developerModeSlot, developerMode) || !pointsToEntry(outfitInitSlot, outfitInit) ||
         memcmp(image + saveSlotFormat, stockSlot, sizeof(stockSlot)) != 0 ||
-        at<Mutex>(instanceMutexSlot) != originalMutex || (frameTicks && at<decltype(present)>(presentSlot) != present) ||
-        at<decltype(copyOwnership)>(0xCDE7F0) != copyOwnership ||
+        at<Mutex>(instanceMutexSlot) != originalMutex || (frameTicks && at<PresentFrame>(presentSlot) != present) ||
+        at<CopyOwnership>(0xCDE7F0) != copyOwnership ||
         !pointsToEntry(multiplayerClientVtable + 256, 0x431E50) ||
         !pointsToEntry(reconcileSlot, predictions::restoreAndReplay) ||
-        at<EnableManager>(enableManagerSlot) != enableManager || at<decltype(initializePhysics)>(0xCDD0E0) != initializePhysics ||
+        at<EnableManager>(enableManagerSlot) != enableManager || at<InitializePhysics>(0xCDD0E0) != initializePhysics ||
         (patchSceneFlags && memcmp(sceneFlags, stockRigidSceneFlags, sizeof(stockRigidSceneFlags)) != 0) ||
-        at<BreakEvents>(0xCDBC88) != syncBreakEvents || *(decltype(rpcCallerIndex)*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
+        at<BreakEvents>(0xCDBC88) != syncBreakEvents || *(RPCCallerIndex*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
         at<ServerAction>(serverActionSlot) != sendServerAction ||
-        at<decltype(clearString)>(0xCDE420) != clearString ||
+        at<lobby::ClearString>(0xCDE420) != clearString ||
         !pointsToEntry(soundUpdateSlot, soundUpdate) || !pointsToEntry(serverQueueInputSlot, serverQueueInput) || !pointsToEntry(serverReadInputSlot, serverReadInput) ||
         !pointsToEntry(hudUpdateSlot, hudUpdate) || !pointsToEntry(hudBindSlot, hudBind) || !pointsToEntry(setupTimelineSlot, setupTimeline) ||
         at<BuildDelta>(buildDeltaSlot) != buildDelta || at<ApplyDelta>(applyDeltaSlot) != applyDelta ||
@@ -228,9 +227,9 @@ bool install()
 
     if (latencyMs) {
         if (hosting)
-            at<decltype(&startDelayedServer)>(latencySlot) = &startDelayedServer;
+            at<StartServer>(latencySlot) = &startDelayedServer;
         else
-            at<decltype(&connectDelayedClient)>(latencySlot) = &connectDelayedClient;
+            at<ConnectClient>(latencySlot) = &connectDelayedClient;
     }
 
     if (hosting)
@@ -245,52 +244,52 @@ bool install()
         memcpy(sceneFlags, enhancedRigidSceneFlags, sizeof(enhancedRigidSceneFlags));
         FlushInstructionCache(GetCurrentProcess(), sceneFlags, sizeof(enhancedRigidSceneFlags));
     }
-    at<decltype(initializePhysics)>(0xCDD0E0) = &initializeLanPhysics;
-    at<decltype(copyOwnership)>(0xCDE7F0) = &resolveHighlightOwner;
-    at<decltype(&queueClientMessage)>(multiplayerClientVtable + 256) = &queueClientMessage;
+    at<InitializePhysics>(0xCDD0E0) = &initializeLanPhysics;
+    at<CopyOwnership>(0xCDE7F0) = &resolveHighlightOwner;
+    at<void (*)(NLMultiplayerClient*, ClientMessage*)>(multiplayerClientVtable + 256) = &queueClientMessage;
     if (frameTicks)
-        at<decltype(present)>(presentSlot) = &presentCappedFrame;
+        at<PresentFrame>(presentSlot) = &presentCappedFrame;
 
     if (hosting) {
-        *(decltype(rpcCallerIndex)*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
+        *(RPCCallerIndex*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
         at<BreakEvents>(0xCDBC88) = &rememberBreak;
-        at<decltype(&updateServerLoading)>(serverLoadingTickSlot) = &updateServerLoading;
-        at<decltype(&enterServerLoading)>(serverLoadingEnterSlot) = &enterServerLoading;
-        at<decltype(&setupLanTimeline)>(setupTimelineSlot) = &setupLanTimeline;
-        at<decltype(&readServerInput)>(serverReadInputSlot) = &readServerInput;
-        at<decltype(&queueServerInput)>(serverQueueInputSlot) = &queueServerInput;
+        at<void (*)(NLServerLoadingState*, float)>(serverLoadingTickSlot) = &updateServerLoading;
+        at<void (*)(NLServerLoadingState*)>(serverLoadingEnterSlot) = &enterServerLoading;
+        at<void (*)(NLTimelineComponent*)>(setupTimelineSlot) = &setupLanTimeline;
+        at<void (*)(NLGameServerController*, void*)>(serverReadInputSlot) = &readServerInput;
+        at<void (*)(NLGameServerController*, void*)>(serverQueueInputSlot) = &queueServerInput;
         at<BuildDelta>(buildDeltaSlot) = &buildGameplayDelta;
-        at<decltype(selectAvatars)>(selectAvatarsSlot) = &selectPlayerAvatars;
+        at<SelectAvatars>(selectAvatarsSlot) = &selectPlayerAvatars;
         at<GameCondition>(developerModeSlot) = &allowBackgroundWindow;
         at<AIFrame>(aiEndFrameSlot) = &finishServerAIFrame;
         at<EnableManager>(enableManagerSlot) = &enableLevelManager;
     }
 
     if (!hosting) {
-        at<decltype(&updateGuestHud)>(hudUpdateSlot) = &updateGuestHud;
-        at<decltype(&initializeGuestOutfit)>(outfitInitSlot) = &initializeGuestOutfit;
+        at<void (*)(NLHudPage*)>(hudUpdateSlot) = &updateGuestHud;
+        at<void (*)(NLOutfitState*)>(outfitInitSlot) = &initializeGuestOutfit;
         at<WorldBaseline>(worldBaselineSlot) = &createGuestWorldBaseline;
         at<ServerAction>(serverActionSlot) = &dispatchServerAction;
-        at<decltype(&updateGuestSound)>(soundUpdateSlot) = &updateGuestSound;
+        at<void (*)(NLSoundManager*)>(soundUpdateSlot) = &updateGuestSound;
     }
 
     at<ApplyDelta>(applyDeltaSlot) = &applyGameplayDelta;
     *(LoadStreamingFrame*)(netImage + loadStreamingFrameSlot) = &loadPlayerLayerFrame;
-    at<decltype(&updateLanInGame)>(inGameTickSlot) = &updateLanInGame;
-    at<decltype(&handleInGameAction)>(inGameActionSlot) = &handleInGameAction;
+    at<void (*)(NLInGameState*, float)>(inGameTickSlot) = &updateLanInGame;
+    at<InGameAction>(inGameActionSlot) = &handleInGameAction;
 
     at<OpenArchive>(openArchiveSlot) = &openPlayerLayer;
     at<Teleport>(teleportSlot) = &placeAtJumpPoint;
     at<ClientAction>(clientActionSlot) = &dispatchClientAction;
 
-    at<decltype(clearString)>(0xCDE420) = &clearEpisodeName;
+    at<lobby::ClearString>(0xCDE420) = &clearEpisodeName;
 
     at<PauseAction>(pauseActionSlot) = &handlePauseAction;
-    at<decltype(&updateMultiplayerPause)>(pauseTickSlot) = &updateMultiplayerPause;
+    at<void (*)(NLPauseState*, float)>(pauseTickSlot) = &updateMultiplayerPause;
 
-    at<decltype(&updateLoading)>(loadingTickSlot) = &updateLoading;
-    at<decltype(&enterLoading)>(loadingEnterSlot) = &enterLoading;
-    at<decltype(&enterInGame)>(inGameEnterSlot) = &enterInGame;
+    at<void (*)(NLLoadingState*, float)>(loadingTickSlot) = &updateLoading;
+    at<void (*)(NLLoadingState*)>(loadingEnterSlot) = &enterLoading;
+    at<void (*)(NLInGameState*)>(inGameEnterSlot) = &enterInGame;
 
     lobby::installHooks(resetGameplayForMenu, bindPresentationPins, bindPlayerPins);
 
@@ -338,35 +337,35 @@ void initialize(HMODULE plugin)
     loadStreamingFrame = (LoadStreamingFrame)(netImage + 0x3FCD0);
     physicsImage = (Byte*)physics;
 
-    initializePhysics = exported<decltype(initializePhysics)>(physics, "?init@physics@@YAXXZ");
+    initializePhysics = exported<InitializePhysics>(physics, "?init@physics@@YAXXZ");
     interpolateBone = exported<InterpolateBone>(GetModuleHandleW(L"puppet_rmdwin7_f.dll"),
         "?interpolateBone@BoneStorage@puppet@@QEBAXAEAVSIMDTransform@m@@IM@Z");
-    rpcCallerIndex = exported<decltype(rpcCallerIndex)>(net, "?getCallerIndex@RPCContext@net@@QEBAHXZ");
-    streamedResourceType = exported<decltype(streamedResourceType)>(rl, "?getResourceType@StreamedBase@r@@QEBAPEAVClassTypeInfo@2@XZ");
-    readyResource = exported<decltype(readyResource)>(rl, "?isReady@Resource@r@@QEBA_NXZ");
-    instantiated = exported<decltype(instantiated)>(rl, "?isInstantiated@GameObjectState@r@@QEBA_NXZ");
+    rpcCallerIndex = exported<RPCCallerIndex>(net, "?getCallerIndex@RPCContext@net@@QEBAHXZ");
+    streamedResourceType = exported<StreamedResourceType>(rl, "?getResourceType@StreamedBase@r@@QEBAPEAVClassTypeInfo@2@XZ");
+    readyResource = exported<ReadyResource>(rl, "?isReady@Resource@r@@QEBA_NXZ");
+    instantiated = exported<Instantiated>(rl, "?isInstantiated@GameObjectState@r@@QEBA_NXZ");
     serverLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ServerGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
     clientLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ClientGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
 
-    updateRenderOutputPins = exported<decltype(updateRenderOutputPins)>(core, "?updateRenderOutputPins@DynamicCollisionComponent@coregame@@AEAAXXZ");
+    updateRenderOutputPins = exported<UpdateRenderOutputPins>(core, "?updateRenderOutputPins@DynamicCollisionComponent@coregame@@AEAAXXZ");
     syncBreakEvents = exported<BreakEvents>(core, "?syncBreakEvents@DynamicCollisionComponent@coregame@@QEAAXAEAV?$Vector@VBreakEvent@CollisionPackage@physics@@V?$ScratchPadAllocator@VBreakEvent@CollisionPackage@physics@@@r@@@r@@00@Z");
-    getPackageRoot = exported<decltype(getPackageRoot)>(physics, "?getWorldFromLocalTransform@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@M@Z");
-    bodyCount = exported<decltype(bodyCount)>(physics, "?getBodyCount@CollisionPackage@physics@@QEBA_KXZ");
-    getBodyLayer = exported<decltype(getBodyLayer)>(physics, "?getLayer@CollisionPackage@physics@@QEBAGH@Z");
-    setBodyLayer = exported<decltype(setBodyLayer)>(physics, "?setLayer@CollisionPackage@physics@@QEAAXHG@Z");
-    getBodyGravity = exported<decltype(getBodyGravity)>(physics, "?getGravityEnabled@CollisionPackage@physics@@QEBA_NH@Z");
-    setBodyGravity = exported<decltype(setBodyGravity)>(physics, "?setGravityEnabled@CollisionPackage@physics@@QEAAXH_N@Z");
+    getPackageRoot = exported<GetPackageRoot>(physics, "?getWorldFromLocalTransform@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@M@Z");
+    bodyCount = exported<GetBodyCount>(physics, "?getBodyCount@CollisionPackage@physics@@QEBA_KXZ");
+    getBodyLayer = exported<GetBodyLayer>(physics, "?getLayer@CollisionPackage@physics@@QEBAGH@Z");
+    setBodyLayer = exported<SetBodyLayer>(physics, "?setLayer@CollisionPackage@physics@@QEAAXHG@Z");
+    getBodyGravity = exported<GetBodyGravity>(physics, "?getGravityEnabled@CollisionPackage@physics@@QEBA_NH@Z");
+    setBodyGravity = exported<SetBodyGravity>(physics, "?setGravityEnabled@CollisionPackage@physics@@QEAAXH_N@Z");
 
-    getPivot = exported<decltype(getPivot)>(physics, "?getWorldFromPivot@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@H@Z");
-    setPivot = exported<decltype(setPivot)>(physics, "?setWorldFromPivot@CollisionPackage@physics@@QEAAXHVSIMDTransform@m@@@Z");
-    setWorldTransform = exported<decltype(setWorldTransform)>(core, "?setWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
-    setPreviousWorldTransform = exported<decltype(setPreviousWorldTransform)>(core, "?setPreviousWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
+    getPivot = exported<GetPivot>(physics, "?getWorldFromPivot@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@H@Z");
+    setPivot = exported<SetPivot>(physics, "?setWorldFromPivot@CollisionPackage@physics@@QEAAXHVSIMDTransform@m@@@Z");
+    setWorldTransform = exported<SetWorldTransform>(core, "?setWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
+    setPreviousWorldTransform = exported<SetWorldTransform>(core, "?setPreviousWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
 
-    clientSpawner = exported<decltype(clientSpawner)>(core, "?getInstance@DynamicEntitySpawner@coregame@@SAPEAV12@W4NetworkRole@net@@@Z");
-    spawnProp = exported<decltype(spawnProp)>(core, "?networkSpawn@DynamicEntitySpawner@coregame@@QEAAXAEBVGlobalID@r@@0@Z");
-    despawnProp = exported<decltype(despawnProp)>(core, "?networkDespawn@DynamicEntitySpawner@coregame@@QEAAXAEBVGlobalID@r@@@Z");
-    setItemHolder = exported<decltype(setItemHolder)>(core, "?setHolder@ItemComponentState@coregame@@QEAAXV?$GameObjectStatePointer@VGameObjectState@r@@U?$enable_if@$00X@std@@@r@@@Z");
-    equipItem = exported<decltype(equipItem)>(core, "?onEquip@ItemComponentState@coregame@@QEAAXXZ");
+    clientSpawner = exported<GetClientSpawner>(core, "?getInstance@DynamicEntitySpawner@coregame@@SAPEAV12@W4NetworkRole@net@@@Z");
+    spawnProp = exported<SpawnProp>(core, "?networkSpawn@DynamicEntitySpawner@coregame@@QEAAXAEBVGlobalID@r@@0@Z");
+    despawnProp = exported<DespawnProp>(core, "?networkDespawn@DynamicEntitySpawner@coregame@@QEAAXAEBVGlobalID@r@@@Z");
+    setItemHolder = exported<SetItemHolder>(core, "?setHolder@ItemComponentState@coregame@@QEAAXV?$GameObjectStatePointer@VGameObjectState@r@@U?$enable_if@$00X@std@@@r@@@Z");
+    equipItem = exported<EquipItem>(core, "?onEquip@ItemComponentState@coregame@@QEAAXXZ");
 
     buildDelta = exported<BuildDelta>(net, "?createCombinedDeltaPacket@NetworkStateFacade@net@@QEAAXIIAEAVBufferedMemoryStream@r@@W4NetworkRole@2@AEBVManagerMask@2@2@Z");
     applyDelta = exported<ApplyDelta>(net, "?applyCombinedDeltaPacket@NetworkStateFacade@net@@QEAA_NIIIAEAVBufferedMemoryStream@r@@W4NetworkRole@2@@Z");
@@ -374,31 +373,31 @@ void initialize(HMODULE plugin)
     originalMutex = exported<Mutex>(rl, "??0NamedMutex@r@@QEAA@AEBV?$InplaceString@$0IA@@1@_N@Z");
     namedMutex = exported<NamedMutex>(rl, "??0NamedMutex@r@@QEAA@PEBD_N@Z");
     updateEndOfFrame = exported<AIFrame>(bonsai, "?updateEndOfFrame@BonsaiManager@bonsai@@QEAAXM@Z");
-    waitForAIJobs = exported<decltype(waitForAIJobs)>(bonsai, "?waitForAIJobs@BonsaiManager@bonsai@@QEAAXXZ");
+    waitForAIJobs = exported<WaitForAIJobs>(bonsai, "?waitForAIJobs@BonsaiManager@bonsai@@QEAAXXZ");
 
     createWorldBaseline = exported<WorldBaseline>(net, "?createWorldStateBaseline@NetworkStateFacade@net@@QEAAXW4NetworkRole@2@@Z");
-    sendManagerReady = exported<decltype(sendManagerReady)>(net, "?sendManagerReady@NetworkGameClient@net@@QEAAXE@Z");
+    sendManagerReady = exported<SendManagerReady>(net, "?sendManagerReady@NetworkGameClient@net@@QEAAXE@Z");
 
-    avatarSelectionFinished = exported<decltype(avatarSelectionFinished)>(core, "?isAvatarSelectionFinished@ClientGameSession@coregame@@QEBA_NXZ");
-    playerController = exported<decltype(playerController)>(core, "?getPlayerController@ClientGameSession@coregame@@QEAAPEAVClientPlayerController@2@XZ");
-    avatarObject = exported<decltype(avatarObject)>(core, "?getAvatarObject@ClientPlayerController@coregame@@QEAAPEAVEntityState@2@XZ");
-    copyOwnership = exported<decltype(copyOwnership)>(rl, "?copyOwnership@GlobalID@r@@QEAAXAEBV12@@Z");
+    avatarSelectionFinished = exported<AvatarSelectionFinished>(core, "?isAvatarSelectionFinished@ClientGameSession@coregame@@QEBA_NXZ");
+    playerController = exported<GetClientController>(core, "?getPlayerController@ClientGameSession@coregame@@QEAAPEAVClientPlayerController@2@XZ");
+    avatarObject = exported<GetAvatarObject>(core, "?getAvatarObject@ClientPlayerController@coregame@@QEAAPEAVEntityState@2@XZ");
+    copyOwnership = exported<CopyOwnership>(rl, "?copyOwnership@GlobalID@r@@QEAAXAEBV12@@Z");
 
     openArchive = exported<OpenArchive>(rl, "??0FileArchive@r@@QEAA@AEAVBaseFile@1@W4Endianness@1@@Z");
     teleport = exported<Teleport>(core, "?teleport@TransformComponentState@coregame@@QEAAXVSIMDTransform@m@@0@Z");
-    allocateGameMemory = exported<decltype(allocateGameMemory)>(rl, "?allocateMemory@r@@YAPEAX_K0@Z");
-    makeMemoryFile = exported<decltype(makeMemoryFile)>(rl, "??0BufferedMemoryFile@r@@QEAA@PEBD_K@Z");
+    allocateGameMemory = exported<AllocateGameMemory>(rl, "?allocateMemory@r@@YAPEAX_K0@Z");
+    makeMemoryFile = exported<MakeMemoryFile>(rl, "??0BufferedMemoryFile@r@@QEAA@PEBD_K@Z");
 
-    globalIDMap = exported<decltype(globalIDMap)>(rl, "?getInstance@GlobalIDMap@r@@SAPEAV12@XZ");
-    findObject = exported<decltype(findObject)>(rl, "?getPointer@GlobalIDMap@r@@QEBAPEAXAEBVGlobalID@2@@Z");
-    serverController = exported<decltype(serverController)>(core, "?getPlayerController@ServerGameSession@coregame@@QEAAPEAVServerPlayerController@2@H@Z");
-    serverPlayerCount = exported<decltype(serverPlayerCount)>(core, "?getPlayerCount@ServerGameSession@coregame@@QEBAHXZ");
-    bindAvatar = exported<decltype(bindAvatar)>(core, "?setAvatarObject@ServerPlayerController@coregame@@QEAAXAEBV?$GameObjectStatePointer@VEntityState@coregame@@U?$enable_if@$00X@std@@@r@@@Z");
-    selectAvatars = exported<decltype(selectAvatars)>(core, "?trySelectAvatarForAllPlayers@ServerGameSession@coregame@@QEAAXXZ");
+    globalIDMap = exported<GetGlobalIDMap>(rl, "?getInstance@GlobalIDMap@r@@SAPEAV12@XZ");
+    findObject = exported<FindObject>(rl, "?getPointer@GlobalIDMap@r@@QEBAPEAXAEBVGlobalID@2@@Z");
+    serverController = exported<GetServerController>(core, "?getPlayerController@ServerGameSession@coregame@@QEAAPEAVServerPlayerController@2@H@Z");
+    serverPlayerCount = exported<GetServerPlayerCount>(core, "?getPlayerCount@ServerGameSession@coregame@@QEBAHXZ");
+    bindAvatar = exported<BindAvatar>(core, "?setAvatarObject@ServerPlayerController@coregame@@QEAAXAEBV?$GameObjectStatePointer@VEntityState@coregame@@U?$enable_if@$00X@std@@@r@@@Z");
+    selectAvatars = exported<SelectAvatars>(core, "?trySelectAvatarForAllPlayers@ServerGameSession@coregame@@QEAAXXZ");
 
     enableManager = exported<EnableManager>(net, "?set@ManagerMask@net@@QEAAXE@Z");
     sendServerAction = exported<ServerAction>(core, "?sendAction@GameServerBase@coregame@@QEAAXAEBUID@StateMachineDefinition@r@@PEAUEventParameters@45@@Z");
-    serverRunning = exported<decltype(serverRunning)>(core, "?isRunning@GameServerBase@coregame@@QEBA_NXZ");
+    serverRunning = exported<ServerRunning>(core, "?isRunning@GameServerBase@coregame@@QEBA_NXZ");
     sendClientAction = exported<ClientAction>(core, "?sendActionThreadSafe@GameClientBase@coregame@@QEAAXAEBUID@StateMachineDefinition@r@@@Z");
 
     configureFrameCap(fps);

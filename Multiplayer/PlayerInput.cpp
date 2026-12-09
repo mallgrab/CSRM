@@ -62,7 +62,7 @@ void bindPlayerPins(playerLayer::Mode mode)
         if (index >= 0) {
             NLWeaponRayPin* pin = (NLWeaponRayPin*)(at<PinAt>(0xCDE478)(type, index));
 
-            if (pin->fire == (decltype(pin->fire))(image + 0x399480))
+            if (pin->fire == (void (*)(NLComponent*, uint32_t, const float*, float, float))(image + 0x399480))
                 pin->fire = &fireRoundWeapon;
         }
     }

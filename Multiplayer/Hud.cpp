@@ -56,7 +56,7 @@ void bindHudDeathPin()
     int index = at<PinByName>(0xCDF7A8)(type, "m_in_funcOnDeath");
     if (index >= 0) {
         NLHudDeathPin* pin = (NLHudDeathPin*)at<PinAt>(0xCDE478)(type, index);
-        if (pin->showDeath == (decltype(pin->showDeath))(image + 0x412A00))
+        if (pin->showDeath == (void (*)(NLComponent*))(image + 0x412A00))
             pin->showDeath = &onHudDeath;
     }
 }

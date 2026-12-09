@@ -4,7 +4,7 @@
 namespace lan {
 
 int latencyMs;
-void (*present)(void* renderer);
+PresentFrame present;
 LONGLONG frameTicks;
 
 static HANDLE frameTimer;
@@ -13,7 +13,7 @@ static LARGE_INTEGER counterFrequency;
 void configureFrameCap(double fps)
 {
     if (fps) {
-        present = (decltype(present))GetProcAddress(GetModuleHandleW(L"renderer_rmdwin7_f.dll"), "?present@RendererInterfaceWrapper@rend@@QEAAXXZ");
+        present = (PresentFrame)GetProcAddress(GetModuleHandleW(L"renderer_rmdwin7_f.dll"), "?present@RendererInterfaceWrapper@rend@@QEAAXXZ");
         QueryPerformanceFrequency(&counterFrequency);
         frameTicks = (LONGLONG)ceil(counterFrequency.QuadPart / fps);
         frameTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
@@ -49,7 +49,7 @@ void presentCappedFrame(void* renderer)
 
 void connectDelayedClient(NLNetworkClient* client)
 {
-    ((decltype(&connectDelayedClient))(netImage + networkClientConnect))(client);
+    ((ConnectClient)(netImage + networkClientConnect))(client);
     // Connecting creates the client's packet simulator; setting it earlier has no effect.
     ((void (*)(void*, float))(netImage + 0x53670))(client->connection, (float)latencyMs);
 }
@@ -57,7 +57,7 @@ void connectDelayedClient(NLNetworkClient* client)
 void startDelayedServer(NLNetworkServer* server, unsigned updateRate)
 {
     *(int*)((Byte*)server + 968) = latencyMs;
-    ((decltype(&startDelayedServer))(netImage + networkServerStart))(server, updateRate);
+    ((StartServer)(netImage + networkServerStart))(server, updateRate);
 }
 
 }

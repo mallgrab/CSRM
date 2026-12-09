@@ -6,7 +6,7 @@
 namespace lan {
 
 LoadingParameters makeLoadingParameters;
-void (*destroyString)(NLString*);
+DestroyString destroyString;
 
 constexpr size_t animStateVtable = 0x5956F0; // coregame
 constexpr size_t preUpdateAction = 0x11902AC, multiplayerWorldUpdateVtable = 0xD6CB60;

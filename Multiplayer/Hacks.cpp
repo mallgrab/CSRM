@@ -7,7 +7,7 @@
 
 namespace lan {
 
-void (*loadPage)(NLPage*);
+LoadPage loadPage;
 
 constexpr size_t jumpStarted = 0x11902F8, jumpFinished = 0x11902FC;
 constexpr size_t windowFocusCheck = 0xA9C28, windowMinimizeCheck = 0xA9C84;
@@ -19,9 +19,11 @@ struct AnimationSource {
     NLVector clips;
 };
 
+typedef void (*AnimationChanged)(AnimationSource*);
+
 struct AnimationPin {
     Byte reserved[112];
-    void (*changed)(AnimationSource*);
+    AnimationChanged changed;
 };
 
 void loadLanPage(NLPage* page)
@@ -191,7 +193,7 @@ void updateStreamedClip(AnimationSource* source)
 void bindAnimationPins()
 {
     NLFlowNodeType* type = at<FlowType>(0xCE0350)(*(uint32_t*)(coreImage + 0x85D8AC));
-    const struct { const char* name; size_t original; decltype(AnimationPin::changed) replacement; } pins[] = {
+    const struct { const char* name; size_t original; AnimationChanged replacement; } pins[] = {
         {"m_in_iAnimationIndex", 0xF9760, &updateStreamedClip<0xF9760>},
         {"m_in_fPlayTime", 0xF9700, &updateStreamedClip<0xF9700>}
     };
@@ -199,7 +201,7 @@ void bindAnimationPins()
         int index = at<PinByName>(0xCDF7A8)(type, entry.name);
         if (index >= 0) {
             AnimationPin* pin = (AnimationPin*)at<PinAt>(0xCDE478)(type, index);
-            if (pin->changed == (decltype(pin->changed))(coreImage + entry.original))
+            if (pin->changed == (AnimationChanged)(coreImage + entry.original))
                 pin->changed = entry.replacement;
         }
     }
@@ -301,8 +303,10 @@ namespace {
 constexpr size_t cameraAnimationWeight = 0x118E710, solveCameraObstruction = 0x1F55E0;
 constexpr size_t cameraPredictionRayReturn = 0x1F594A, scratchFreeSlot = 0xCE0C98;
 
-bool (*retailIsClient)(void*);
-int (*retailNetworkRole)(void*);
+typedef bool (*IsClient)(void*);
+typedef int (*NetworkRole)(void*);
+IsClient retailIsClient;
+NetworkRole retailNetworkRole;
 using CastFatRay = bool (*)(void*, float, const float*, const float*, const void*, void*);
 CastFatRay castFatRay;
 thread_local bool previewingCamera;
@@ -488,10 +492,10 @@ void installPredictionWorkarounds(bool (*ownsComponent)(void*))
     ownsPredictedComponent = ownsComponent;
     for (size_t role : abilitySetupRoles)
         image[role + 3] = 4;
-    retailIsClient = at<decltype(retailIsClient)>(isClientSlot);
-    retailNetworkRole = at<decltype(retailNetworkRole)>(networkRoleSlot);
-    at<decltype(retailNetworkRole)>(networkRoleSlot) = &dodgeTickRole;
-    at<decltype(retailIsClient)>(isClientSlot) = &isAbilityReplica;
+    retailIsClient = at<IsClient>(isClientSlot);
+    retailNetworkRole = at<NetworkRole>(networkRoleSlot);
+    at<NetworkRole>(networkRoleSlot) = &dodgeTickRole;
+    at<IsClient>(isClientSlot) = &isAbilityReplica;
     // Let Jump advance on the owning client's ordinary fixed tick, too.
     image[jumpUpdateBranch + 1] = 0;
     FlushInstructionCache(GetCurrentProcess(), image + abilityStart, abilityBytes);

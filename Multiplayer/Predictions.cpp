@@ -939,12 +939,14 @@ void render(NLInGameState* state, const uint32_t* action, void (*update)(NLInGam
     lan::renderWithCameraOverride(suppress, renderCorrectedMovement, state, action, update, camera, deltaTime);
 }
 
+typedef void (*SetupMovementAnimation)(Byte* component);
+
 static void setupMovementAnimation(Byte* component)
 {
     // P7 supplies mixer parameters on the server. An owning client connects
     // them when assigned its avatar; an unowned replica keeps the null pin.
     if (**(void***)(component + 120))
-        ((decltype(&setupMovementAnimation))(image + 0x31B230))(component);
+        ((SetupMovementAnimation)(image + 0x31B230))(component);
 }
 
 void installHooks(Byte* game, Byte* network, size_t reconcileSlot, size_t loadPredictedFrameSlot)
@@ -956,9 +958,9 @@ void installHooks(Byte* game, Byte* network, size_t reconcileSlot, size_t loadPr
     // processing a retained input for the owning client.
     image[clientInputLengthBranch + 2] = 0x0A;
     FlushInstructionCache(GetCurrentProcess(), image + clientInputLengthBranch, sizeof(skipInputLength));
-    at<decltype(&setupMovementAnimation)>(movementAnimationSetupSlot) = &setupMovementAnimation;
+    at<SetupMovementAnimation>(movementAnimationSetupSlot) = &setupMovementAnimation;
     lan::installPredictionWorkarounds(ownsComponent);
-    at<decltype(&reconcileMovement)>(reconcileSlot) = &reconcileMovement;
+    at<void (*)(NLMultiplayerClient*)>(reconcileSlot) = &reconcileMovement;
     *(Load*)(networkImage + loadPredictedFrameSlot) = &loadPredictedFrame;
 }
 }

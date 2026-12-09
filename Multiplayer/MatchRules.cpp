@@ -330,7 +330,7 @@ void bindPlayerDeathPin()
     if (index >= 0) {
         NLDeathPin* pin = at<PinAt>(0xCDE478)(type, index);
 
-        if (pin->onDeath == (decltype(pin->onDeath))(image + playerDied))
+        if (pin->onDeath == (void (*)(NLDeathManagerState*, NLEntity*))(image + playerDied))
             pin->onDeath = &onPlayerDied;
     }
 }
