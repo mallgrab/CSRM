@@ -661,7 +661,7 @@ void logMessage(const char* message)
     }
 }
 
-bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWindowed, int& latencyMs)
+bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWindowed, int& latencyMs, bool& headless)
 {
     constexpr wchar_t addressOption[] = L"-csrm-address=", capOption[] = L"-csrm-frame-cap=";
     const wchar_t* ip = nullptr;
@@ -688,6 +688,8 @@ bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWind
             mode = arg + _countof(modeOption) - 1;
         else if (!_wcsicmp(arg, L"-csrm-windowed"))
             forceWindowed = true;
+        else if (!_wcsicmp(arg, L"-csrm-headless"))
+            headless = true;
         else if (!_wcsnicmp(arg, addressOption, _countof(addressOption) - 1))
             ip = arg + _countof(addressOption) - 1;
         else if (!_wcsnicmp(arg, capOption, _countof(capOption) - 1))
@@ -707,6 +709,12 @@ bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWind
     if (hosting && !ip)
         ip = L"127.0.0.1";
 
+    if (headless) {
+        forceWindowed = true;
+        autoStart = hosting;
+        autoJoin = joining;
+    }
+
     if ((mode && !hosting) || (autoJoin && (!joining || !ip))) {
         logMessage("Use -csrm-mode on the host; auto-join requires a guest and -csrm-address.");
         return false;
@@ -719,7 +727,7 @@ bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWind
             return false;
         }
     }
-    autoLobby = mode || autoJoin;
+    autoLobby = mode || autoJoin || headless;
 
     if (ip && (!WideCharToMultiByte(CP_UTF8, 0, ip, -1, address, sizeof(address), nullptr, nullptr) || !validAddress(address))) {
         logMessage("Invalid unicast IPv4 address.");
@@ -742,6 +750,8 @@ bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWind
             logMessage("Invalid -csrm-frame-cap. Expected 1 to 1000 FPS.");
             return false;
         }
+    } else if (headless) {
+        fps = 60;
     }
 
     return true;

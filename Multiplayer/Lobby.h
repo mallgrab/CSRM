@@ -56,7 +56,7 @@ int localSlot();
 HWND gameWindowHandle();
 void logMessage(const char* message);
 
-bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWindowed, int& latencyMs);
+bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWindowed, int& latencyMs, bool& headless);
 bool prepare(HMODULE plugin, HMODULE exe, HMODULE core, HMODULE net, HMODULE rl, HMODULE ui);
 bool validateHooks();
 // The startup installer makes all hook regions writable first.

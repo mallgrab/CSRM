@@ -10,6 +10,28 @@ LONGLONG frameTicks;
 static HANDLE frameTimer;
 static LARGE_INTEGER counterFrequency;
 
+constexpr size_t renderHudSlot = 0xCDD700;
+
+bool validateHeadlessRendering(HMODULE renderer)
+{
+    return renderer &&
+        at<FARPROC>(renderWorldSlot) == GetProcAddress(renderer, "?renderWorld@RendererInterfaceWrapper@rend@@QEAAXAEBVView@m@@AEAVSpaceInterfaceWrapper@2@PEAVSunLightWrapper@2@1_N@Z") &&
+        at<FARPROC>(renderHudSlot) == GetProcAddress(renderer, "?renderHUD@RendererInterfaceWrapper@rend@@QEAAXXZ") &&
+        at<FARPROC>(renderVideoSlot) == GetProcAddress(renderer, "?renderWorldVideoOnly@RendererInterfaceWrapper@rend@@QEAAXM@Z");
+}
+
+static void skipWorldDraw(void*, const void*, void*, void*, void*, bool) {}
+static void skipHudDraw(void*) {}
+static void skipVideoDraw(void*, float) {}
+
+void disableFrameRendering()
+{
+    // Keep frame bookkeeping, UI updates, streaming and the replay begin hook.
+    at<decltype(&skipWorldDraw)>(renderWorldSlot) = &skipWorldDraw;
+    at<decltype(&skipHudDraw)>(renderHudSlot) = &skipHudDraw;
+    at<decltype(&skipVideoDraw)>(renderVideoSlot) = &skipVideoDraw;
+}
+
 void configureFrameCap(double fps)
 {
     if (fps) {
@@ -44,7 +66,16 @@ void presentCappedFrame(void* renderer)
     }
 
     previous = now.QuadPart;
-    present(renderer);
+    if (headless) {
+        void* window = at<void* (*)()>(0xCDC120)();
+        if (window) {
+            HWND hwnd = at<HWND (*)(const void*)>(0xCDBBF8)(window);
+            if (IsWindowVisible(hwnd))
+                ShowWindow(hwnd, SW_HIDE);
+        }
+    } else {
+        present(renderer);
+    }
 }
 
 void connectDelayedClient(NLNetworkClient* client)

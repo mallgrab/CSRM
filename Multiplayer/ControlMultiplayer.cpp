@@ -32,6 +32,7 @@ Byte* uiImage;
 Byte* netImage;
 Byte* physicsImage;
 bool forceWindowed;
+bool headless;
 Mutex originalMutex;
 NamedMutex namedMutex;
 RPCCallerIndex rpcCallerIndex;
@@ -162,7 +163,7 @@ bool install()
     WritableRegion pause(pauseTickSlot, pauseActionSlot - pauseTickSlot + sizeof(PauseAction));
 
     WritableRegion mutex(instanceMutexSlot, sizeof(Mutex));
-    WritableRegion renderer(presentSlot, sizeof(present));
+    WritableRegion renderer(renderWorldSlot, renderVideoSlot - renderWorldSlot + sizeof(void*));
     WritableRegion highlight(0xCDE7F0, sizeof(copyOwnership));
     WritableRegion messages(multiplayerClientVtable + 256, reconcileSlot - (multiplayerClientVtable + 256) + sizeof(void*));
     WritableRegion subscriptions(enableManagerSlot, sizeof(EnableManager));
@@ -249,6 +250,8 @@ bool install()
     at<void (*)(NLMultiplayerClient*, ClientMessage*)>(multiplayerClientVtable + 256) = &queueClientMessage;
     if (frameTicks)
         at<PresentFrame>(presentSlot) = &presentCappedFrame;
+    if (headless)
+        disableFrameRendering();
 
     if (hosting) {
         *(RPCCallerIndex*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
@@ -309,7 +312,7 @@ void initialize(HMODULE plugin)
     int count;
     wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count);
     double fps = 0;
-    bool lan = args && lobby::readLaunchArguments(count, args, fps, forceWindowed, latencyMs);
+    bool lan = args && lobby::readLaunchArguments(count, args, fps, forceWindowed, latencyMs, headless);
 
     LocalFree(args);
 
@@ -410,7 +413,8 @@ void initialize(HMODULE plugin)
         !originalMutex || !namedMutex ||
         !avatarSelectionFinished || !enableManager || !sendServerAction ||
         !serverRunning || !playerController || !avatarObject || !copyOwnership ||
-        (fps && !present) || !updateEndOfFrame || !waitForAIJobs || !createWorldBaseline ||
+        (fps && !present) || (headless && !validateHeadlessRendering(GetModuleHandleW(L"renderer_rmdwin7_f.dll"))) ||
+        !updateEndOfFrame || !waitForAIJobs || !createWorldBaseline ||
         !sendManagerReady || !sendClientAction || !openArchive || !allocateGameMemory || !makeMemoryFile ||
         !globalIDMap || !findObject || !serverController || !serverPlayerCount || !bindAvatar || !selectAvatars ||
         !teleport || !lobby::prepare(plugin, exe, core, net, rl, ui) || !install()) {
@@ -423,7 +427,9 @@ void initialize(HMODULE plugin)
         sprintf_s(message, "Simulated outgoing network latency: %d ms.", latencyMs);
         logMessage(message);
     }
-    if (fps)
+    if (headless)
+        sprintf_s(message, "Headless LAN launch armed. Frame cap: %.2f FPS.", fps);
+    else if (fps)
         sprintf_s(message, "LAN launch armed. Frame cap: %.2f FPS.", fps);
     else
         strcpy_s(message, "LAN launch armed. Using game frame pacing.");
