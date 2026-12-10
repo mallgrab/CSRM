@@ -8,6 +8,7 @@ struct NLPage;
 struct NLPlayerCameraRig;
 struct NLTransform;
 struct NLComponent;
+struct NLEntity;
 
 namespace lan {
 constexpr size_t interpolateBoneSlot = 0xCDD578;
@@ -20,7 +21,8 @@ void renderWithCameraOverride(bool suppress, CorrectedRender render, NLInGameSta
                               void (*update)(NLInGameState*, const uint32_t*), NLPlayerCameraRig* camera, float deltaTime);
 void installPredictionWorkarounds(bool (*ownsComponent)(void*));
 void installCameraStateReplication(InterpolateBone interpolate);
-bool validateHostAnimationPrediction();
-void setHostAnimationPrediction(NLComponent* state, bool enabled);
+bool validateAnimationPrediction();
+void setLanAnimationPrediction(NLComponent* state, bool enabled);
+void resumeLanAnimationPrediction(NLEntity* avatar);
 void loadLanPage(NLPage* page);
 }

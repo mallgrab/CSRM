@@ -1,4 +1,5 @@
 #include "MultiplayerInternal.h"
+#include "Hacks.h"
 #include <math.h>
 #include <string.h>
 
@@ -163,6 +164,7 @@ void finishServerAIFrame(NLBonsaiManager* manager, float deltaTime)
 void resetGameplayForMenu()
 {
     clearLevelReplay();
+    resumeLanAnimationPrediction(nullptr);
     followedAvatar = 0;
     predictions::detach();
     serverTravel = nullptr;
@@ -233,6 +235,7 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
     NLGameClientController* controller = session && session->parameters.kind > 1 ? (NLGameClientController*)session->controller : nullptr;
     NLEntity* avatar = controller ? avatarObject(&controller->base) : nullptr;
     if (avatar) {
+        resumeLanAnimationPrediction(avatar);
         followLocalAvatar(avatar, controller);
     } else if (followedAvatar) {
         stopInputReplay();

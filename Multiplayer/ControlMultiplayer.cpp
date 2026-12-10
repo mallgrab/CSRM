@@ -127,7 +127,7 @@ bool install()
     if (!lobby::validateHooks() || at<OpenArchive>(openArchiveSlot) != openArchive || at<SelectAvatars>(selectAvatarsSlot) != selectAvatars ||
         memcmp(image + predictions::clientInputLengthBranch, predictions::skipInputLength, sizeof(predictions::skipInputLength)) != 0 ||
         at<uint16_t>(predictions::jumpUpdateBranch) != 0x7A75 || at<void*>(predictions::movementAnimationSetupSlot) != image + 0x31B230 ||
-        (hosting && (!validateHostAnimationPrediction() || at<const Byte*>(postGameEventSlot) != coreImage + postGameEventEntry)) ||
+        !validateAnimationPrediction() || (hosting && at<const Byte*>(postGameEventSlot) != coreImage + postGameEventEntry) ||
         at<Teleport>(teleportSlot) != teleport || at<InterpolateBone>(interpolateBoneSlot) != interpolateBone ||
         at<AIFrame>(aiEndFrameSlot) != updateEndOfFrame || at<WaitForAIJobs>(aiWaitSlot) != waitForAIJobs ||
         at<WorldBaseline>(worldBaselineSlot) != createWorldBaseline ||
@@ -197,7 +197,7 @@ bool install()
     WritableRegion placement(teleportSlot, sizeof(Teleport));
     WritableRegion input(serverQueueInputSlot, serverReadInputSlot - serverQueueInputSlot + sizeof(&readServerInput));
     WritableRegion animationSetup(predictions::movementAnimationSetupSlot, sizeof(void*));
-    WritableRegion animationPrediction(animationPredictionSlot, sizeof(&setHostAnimationPrediction), coreImage);
+    WritableRegion animationPrediction(animationPredictionSlot, sizeof(&setLanAnimationPrediction), coreImage);
     WritableRegion abilityRole(predictions::networkRoleSlot, predictions::isClientSlot + sizeof(void*) - predictions::networkRoleSlot);
     WritableRegion inputLength(predictions::clientInputLengthBranch, sizeof(predictions::skipInputLength), image, PAGE_EXECUTE_READWRITE);
     WritableRegion jumpSetup(predictions::abilityStart, predictions::abilityBytes, image, PAGE_EXECUTE_READWRITE);
@@ -215,7 +215,7 @@ bool install()
         !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !breaks.writable || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
         !archives.writable || !avatars.writable || !placement.writable ||
-        !input.writable || !animationSetup.writable || (hosting && (!animationPrediction.writable || !gameEvents.writable)) ||
+        !input.writable || !animationSetup.writable || !animationPrediction.writable || (hosting && !gameEvents.writable) ||
         !inputLength.writable || !jumpSetup.writable || !timeline.writable || !hudMethods.writable || !layerFrames.writable || !createDelta.writable || !readDelta.writable)
         return false;
 
@@ -256,9 +256,9 @@ bool install()
     if (headless)
         disableFrameRendering();
 
+    *(decltype(&setLanAnimationPrediction)*)(coreImage + animationPredictionSlot) = &setLanAnimationPrediction;
     if (hosting) {
         at<decltype(&postLanGameEvent)>(postGameEventSlot) = &postLanGameEvent;
-        *(decltype(&setHostAnimationPrediction)*)(coreImage + animationPredictionSlot) = &setHostAnimationPrediction;
         *(RPCCallerIndex*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
         at<BreakEvents>(0xCDBC88) = &rememberBreak;
         at<void (*)(NLServerLoadingState*, float)>(serverLoadingTickSlot) = &updateServerLoading;

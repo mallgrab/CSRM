@@ -419,24 +419,68 @@ static thread_local bool suppressHostCameraBone;
 
 using SetAnimationPrediction = void (*)(NLComponent*, bool);
 using EnableParameterWriting = void (*)(void*, bool);
+using GetParameterIndex = uint16_t (*)(const void*, uint32_t);
+using GetFloatParameter = float (*)(const void*, uint16_t);
 static EnableParameterWriting enableParameterWriting;
+static GetParameterIndex getParameterIndex;
+static GetFloatParameter getFloatParameter;
+static uint32_t pendingAnimationAvatar;
 constexpr size_t retailAnimationPrediction = 0x5475F5;
 
-bool validateHostAnimationPrediction()
+bool validateAnimationPrediction()
 {
-    enableParameterWriting = (EnableParameterWriting)GetProcAddress(GetModuleHandleW(L"puppet_rmdwin7_f.dll"),
+    HMODULE puppet = GetModuleHandleW(L"puppet_rmdwin7_f.dll");
+    enableParameterWriting = (EnableParameterWriting)GetProcAddress(puppet,
         "?enableWriting@ControlParameters@puppet@@QEAAX_N@Z");
-    return enableParameterWriting && *(const Byte**)(coreImage + animationPredictionSlot) ==
-                                      coreImage + retailAnimationPrediction;
+    getParameterIndex = (GetParameterIndex)GetProcAddress(puppet, "?getIndex@ControlParameters@puppet@@QEBAGI@Z");
+    getFloatParameter = (GetFloatParameter)GetProcAddress(puppet, "?getFloat@ControlParameters@puppet@@QEBAMG@Z");
+    return enableParameterWriting && getParameterIndex && getFloatParameter &&
+           *(const Byte**)(coreImage + animationPredictionSlot) == coreImage + retailAnimationPrediction;
 }
 
-void setHostAnimationPrediction(NLComponent* state, bool enabled)
+static bool usesDeathAnimation(const void* parameters)
 {
+    uint16_t index = getParameterIndex(parameters, 0x04ABD1ED); // animDamageAmount
+    return index != UINT16_MAX && getFloatParameter(parameters, index) >= 1.0f;
+}
+
+void setLanAnimationPrediction(NLComponent* state, bool enabled)
+{
+    if (state->instance) {
+        uint64_t id = state->owner->globalID;
+        if (id == (clientOwner | playerLayer::jesse) || id == (clientOwner | playerLayer::guestJesse)) {
+            uint32_t handle = state->owner->instanceHandle;
+            void* parameters = *(void**)((Byte*)state->instance + 64);
+            // Re-possession can precede the alive mixer frame. Let the native
+            // replica update restore its graph state before predicting again.
+            if (enabled && state->networkUpdateState == 2 && parameters && usesDeathAnimation(parameters)) {
+                pendingAnimationAvatar = handle;
+                return;
+            }
+            if (pendingAnimationAvatar == handle)
+                pendingAnimationAvatar = 0;
+            ((SetAnimationPrediction)(coreImage + retailAnimationPrediction))(state, enabled);
+            if (hosting && id == (clientOwner | playerLayer::jesse) && parameters)
+                enableParameterWriting(parameters, state->networkUpdateState == 1);
+            return;
+        }
+    }
     ((SetAnimationPrediction)(coreImage + retailAnimationPrediction))(state, enabled);
-    if (state->instance && state->owner->globalID == (clientOwner | playerLayer::jesse)) {
-        // Possession can enable prediction after the replica's mixer was created.
-        if (void* parameters = *(void**)((Byte*)state->instance + 64))
-            enableParameterWriting(parameters, state->networkUpdateState == 1);
+}
+
+void resumeLanAnimationPrediction(NLEntity* avatar)
+{
+    if (!avatar) {
+        pendingAnimationAvatar = 0;
+        return;
+    }
+    if (!pendingAnimationAvatar || avatar->instanceHandle != pendingAnimationAvatar)
+        return;
+    NLComponent* state = componentWithTable(avatar, coreImage + 0x5956F0);
+    if (state && state->instance) {
+        void* parameters = *(void**)((Byte*)state->instance + 64);
+        if (parameters && !usesDeathAnimation(parameters))
+            setLanAnimationPrediction(state, true);
     }
 }
 
