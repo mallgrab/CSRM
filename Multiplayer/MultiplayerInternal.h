@@ -201,13 +201,6 @@ struct ReplayReply {
     uint8_t reserved[2];
 };
 
-struct HostCameraState {
-    NLTransform bones[2]; // CameraC and its parent, before the view transform
-    uint8_t mode; // Zero until the host publishes a mode; otherwise native mode + 1
-    uint8_t boneMask;
-    uint8_t reserved[14];
-};
-
 struct GameplayFrame {
     uint32_t frame;
     HealthEffect healthEffect[playerLimit];
@@ -216,7 +209,7 @@ struct GameplayFrame {
     EquippedWeapon equipment[playerLimit];
     GuestHudState guestHud;
     RoundScore score;
-    HostCameraState camera;
+    uint8_t cameraMode; // Zero until the host publishes a mode; otherwise native mode + 1
     uint8_t enemyCount, arenaEnemyCount;
     ReplayReply replayReply;
     Fracture fracture;
@@ -230,7 +223,7 @@ struct FrameFooter {
 };
 
 constexpr uint32_t frameMagic = 0x4D525343; // CSRM
-constexpr uint8_t gameplayVersion = 16;
+constexpr uint8_t gameplayVersion = 17;
 
 static_assert(sizeof(PropPose) == 80 && sizeof(EnemyPose) == 64 && sizeof(BoneMatrix) == 48);
 

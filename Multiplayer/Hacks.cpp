@@ -300,7 +300,7 @@ bool appendPageControls(NLResourceHandler* handler, std::string& document, const
 using namespace predictions;
 
 namespace {
-constexpr size_t cameraAnimationWeight = 0x118E710, solveCameraObstruction = 0x1F55E0;
+constexpr size_t solveCameraObstruction = 0x1F55E0;
 constexpr size_t cameraPredictionRayReturn = 0x1F594A, scratchFreeSlot = 0xCE0C98;
 
 typedef bool (*IsClient)(void*);
@@ -402,20 +402,8 @@ static bool isAbilityReplica(void* instance)
 
 }
 
-bool suppressFallCameraOffset(float& remaining, bool falling, bool useNativeOffset, float deltaTime)
-{
-    if (useNativeOffset)
-        remaining = 0;
-    else if (falling)
-        remaining = 0.1f;
-    else
-        remaining = fmaxf(0, remaining - deltaTime);
-    return remaining > 0;
-}
-
 static InterpolateBone retailInterpolateBone;
-static thread_local HostCameraState cameraSample;
-static thread_local bool suppressHostCameraBone;
+static thread_local bool suppressCameraBone;
 
 using SetAnimationPrediction = void (*)(NLComponent*, bool);
 using EnableParameterWriting = void (*)(void*, bool);
@@ -487,82 +475,52 @@ void resumeLanAnimationPrediction(NLEntity* avatar)
 static void interpolateCameraBone(const void* storage, NLTransform* bone, unsigned index, float fraction)
 {
     const void* caller = _ReturnAddress();
-    const int slot = caller == image + 0x4B6CE3 ? 0 : caller == image + 0x4B6CF6 ? 1 : -1;
-    if (slot < 0) {
-        retailInterpolateBone(storage, bone, index, fraction);
-    } else if (hosting) {
-        if (slot == 0) {
-            suppressHostCameraBone = false;
-            if (followedAvatar == (clientOwner | playerLayer::jesse)) {
-                NLEntity* avatar = entityForID(serverOwner | playerLayer::jesse);
-                const Byte* movement = avatar ? (const Byte*)componentWithTable(avatar, image + 0xD66B80) : nullptr;
-                // Keep the old locomotion camera offset. Animated movement and Slam keep their bone samples.
-                suppressHostCameraBone = movement && *(const int*)(movement + 576) != 4 && !movement[264];
-            }
+    const bool cameraBone = caller == image + 0x4B6CE3;
+    const bool parentBone = caller == image + 0x4B6CF6;
+    if (cameraBone) {
+        suppressCameraBone = false;
+        if (hosting && followedAvatar == (clientOwner | playerLayer::jesse)) {
+            NLEntity* host = entityForID(serverOwner | playerLayer::jesse);
+            const Byte* movement = host ? (const Byte*)componentWithTable(host, image + 0xD66B80) : nullptr;
+            suppressCameraBone = movement && *(const int*)(movement + 576) != 4 && !movement[264];
+        } else if (!hosting && followedAvatar == (clientOwner | playerLayer::guestJesse)) {
+            suppressCameraBone = predictions::suppressLocomotionCameraBone();
         }
-        if (suppressHostCameraBone)
-            *bone = {{0, 0, 0, 1}, {}};
-        else
-            retailInterpolateBone(storage, bone, index, fraction);
-        cameraSample.bones[slot] = *bone;
-        if (slot == 1) {
-            AcquireSRWLockExclusive(&frameLock);
-            memcpy(serverGameplay.camera.bones, cameraSample.bones, sizeof(cameraSample.bones));
-            serverGameplay.camera.boneMask = 3;
-            ReleaseSRWLockExclusive(&frameLock);
-        }
-    } else {
-        if (slot == 0) {
-            AcquireSRWLockShared(&frameLock);
-            cameraSample = clientGameplay.camera;
-            ReleaseSRWLockShared(&frameLock);
-            for (const NLTransform& transform : cameraSample.bones)
-                if (!validRotation(transform.rotation) || !validPosition(transform.position))
-                    cameraSample.boneMask = 0;
-        }
-        if (cameraSample.boneMask == 3)
-            *bone = cameraSample.bones[slot];
-        else
-            retailInterpolateBone(storage, bone, index, fraction);
     }
+    if ((cameraBone || parentBone) && suppressCameraBone)
+        *bone = {{0, 0, 0, 1}, {}};
+    else
+        retailInterpolateBone(storage, bone, index, fraction);
 }
 
-void installCameraStateReplication(InterpolateBone interpolate)
+void installCameraBoneOverride(InterpolateBone interpolate)
 {
     retailInterpolateBone = interpolate;
     at<InterpolateBone>(interpolateBoneSlot) = &interpolateCameraBone;
 }
 
-void renderWithCameraOverride(bool suppress, CorrectedRender render, NLInGameState* state,
+void renderWithCameraOverride(CorrectedRender render, NLInGameState* state,
                               const uint32_t* action, void (*update)(NLInGameState*, const uint32_t*),
                               NLPlayerCameraRig* camera, float deltaTime)
 {
-    HostCameraState sample{};
     NLPlayerStatus* status = nullptr;
     int savedMode = 0;
     if (!hosting) {
         AcquireSRWLockShared(&frameLock);
-        sample = clientGameplay.camera;
+        const uint8_t mode = clientGameplay.cameraMode;
         ReleaseSRWLockShared(&frameLock);
 
-        if (sample.mode && sample.mode <= 5) {
+        if (mode && mode <= 5) {
             if (NLEntity* avatar = entityForID(followedAvatar))
                 status = (NLPlayerStatus*)componentWithTable(avatar, image + 0xD72EF0);
             if (status) {
                 savedMode = status->publishedMode;
-                status->publishedMode = sample.mode - 1;
+                status->publishedMode = mode - 1;
             }
         }
     }
 
-    float& animationWeight = at<float>(cameraAnimationWeight);
-    float weight = animationWeight;
-    const bool suppressLocalBone = suppress && sample.boneMask != 3;
-    if (suppressLocalBone)
-        animationWeight = 0;
     render(state, action, update, camera, deltaTime);
-    if (suppressLocalBone)
-        animationWeight = weight;
     if (status)
         status->publishedMode = savedMode;
 }

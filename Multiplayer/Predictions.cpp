@@ -173,7 +173,8 @@ struct AnimationInputs {
 
 // MovementSystem's value pins (jump/flight, combat, posture, animation).
 // The probe recomputes ground support at the restored capsule.
-const struct { unsigned offset; const char *producer, *output; } movementFlags[] = {
+constexpr unsigned levitateActiveFlag = 2, slamActiveFlag = 13;
+constexpr struct { unsigned offset; const char *producer, *output; } movementFlags[] = {
     {108, "AbilityJumpComponentState", "m_out_bIsRaising"}, {120, "AbilityJumpComponentState", "m_out_bIsActive"},
     {132, "AbilityLevitateComponentState", "m_out_bIsLevitating"}, {144, "AbilityLevitateComponentState", "m_out_bIsRaising"},
     {156, "AbilityLevitateComponentState", "m_out_bIsLowering"}, {168, "AbilityLevitateComponentState", "m_out_bTransitionedFromFall"},
@@ -212,6 +213,8 @@ struct AbilityPress {
 
 static_assert(offsetof(MovementInputs, length) == 80 && offsetof(MovementInputs, jumping) == 120);
 static_assert(offsetof(MovementInputs, levitating) == 132 && offsetof(MovementInputs, slamming) == 264);
+static_assert(movementFlags[levitateActiveFlag].offset == offsetof(MovementInputs, levitating) &&
+              movementFlags[slamActiveFlag].offset == offsetof(MovementInputs, slamming));
 static_assert(offsetof(MovementInputs, model) == 576 && offsetof(MovementInputs, verticalAcceleration) == 760);
 static_assert(offsetof(MovementInputs, moveSmoothing) == 624 && offsetof(MovementInputs, idleTurnTolerance) == 672);
 static_assert(offsetof(MovementInputs, mantling) == 420 && offsetof(MovementInputs, animated) == 928);
@@ -253,7 +256,6 @@ struct {
     unsigned next, count, replayRemaining;
     uint32_t replayAck;
     float visualError[3], remaining;
-    float fallCameraTime;
     uint8_t visualTeleport;
     bool meshOffset, wasSupported, firstReplayStep;
 } local;
@@ -928,15 +930,22 @@ static void renderCorrectedMovement(NLInGameState* state, const uint32_t* action
     }
 }
 
-void render(NLInGameState* state, const uint32_t* action, void (*update)(NLInGameState*, const uint32_t*),
-            NLPlayerCameraRig* camera, float deltaTime, bool guest)
+bool suppressLocomotionCameraBone()
 {
-    // Ordinary jumps already blend the native camera bone through landing.
-    bool suppress = guest && ownsAvatar() &&
-        lan::suppressFallCameraOffset(local.fallCameraTime, local.system->model == 2,
-                                     local.system->jumping || local.system->model == 4 ||
-                                     local.system->levitating || local.system->slamming, deltaTime);
-    lan::renderWithCameraOverride(suppress, renderCorrectedMovement, state, action, update, camera, deltaTime);
+    if (!ownsAvatar() || local.authority.dead || local.system->model == 4)
+        return false;
+
+    // Read the live ability outputs; reconciliation restores the movement inputs.
+    const Byte* levitate = local.flagSource[levitateActiveFlag];
+    const Byte* slam = local.flagSource[slamActiveFlag];
+    return !(levitate ? *levitate != 0 : local.system->levitating) &&
+           !(slam ? *slam != 0 : local.system->slamming);
+}
+
+void render(NLInGameState* state, const uint32_t* action, void (*update)(NLInGameState*, const uint32_t*),
+            NLPlayerCameraRig* camera, float deltaTime)
+{
+    lan::renderWithCameraOverride(renderCorrectedMovement, state, action, update, camera, deltaTime);
 }
 
 typedef void (*SetupMovementAnimation)(Byte* component);

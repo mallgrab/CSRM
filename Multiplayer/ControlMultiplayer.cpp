@@ -242,7 +242,7 @@ bool install()
         memcpy(image + saveSlotFormat, joinSlot, sizeof(stockSlot));
 
     predictions::installHooks(image, netImage, reconcileSlot, loadStreamingFrameSlot + 8);
-    installCameraStateReplication(interpolateBone);
+    installCameraBoneOverride(interpolateBone);
     at<Mutex>(instanceMutexSlot) = &createProfileMutex;
     if (patchSceneFlags) {
         memcpy(sceneFlags, enhancedRigidSceneFlags, sizeof(enhancedRigidSceneFlags));

@@ -42,6 +42,7 @@ void detach();
 unsigned excludeDelayed(uint8_t manager, uint32_t* ids);
 // The startup installer validates the binary and makes these slots writable.
 void installHooks(unsigned char* game, unsigned char* network, size_t reconcileSlot, size_t loadPredictedFrameSlot);
+bool suppressLocomotionCameraBone();
 void render(NLInGameState* state, const uint32_t* action, void (*update)(NLInGameState*, const uint32_t*),
-            NLPlayerCameraRig* camera, float deltaTime, bool guest);
+            NLPlayerCameraRig* camera, float deltaTime);
 }

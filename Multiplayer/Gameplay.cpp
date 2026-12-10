@@ -130,8 +130,7 @@ static void collectGameplay(float deltaTime)
 
     AcquireSRWLockExclusive(&frameLock);
     const NLHUDHealth& previousHealth = serverGameplay.guestHud.health;
-    frame.camera = serverGameplay.camera;
-    frame.camera.mode = campaignStatus && (unsigned)campaignStatus->publishedMode <= 4 ?
+    frame.cameraMode = campaignStatus && (unsigned)campaignStatus->publishedMode <= 4 ?
         (uint8_t)(campaignStatus->publishedMode + 1) : 0;
 
     if (previousHealth.health != frame.guestHud.health.health)
@@ -185,7 +184,7 @@ void handleInGameAction(NLInGameState* inGame, const uint32_t* action)
         if (const NLCharacterInputFrame* frame = replayInput())
             showReplayView(*frame);
         predictions::render(inGame, action, (InGameAction)(image + inGameAction),
-                            at<NLPlayerCameraRig*>(playerCameraState), deltaTime, !hosting);
+                            at<NLPlayerCameraRig*>(playerCameraState), deltaTime);
     } else {
         callStateMethod(inGameAction, inGame, action);
     }
