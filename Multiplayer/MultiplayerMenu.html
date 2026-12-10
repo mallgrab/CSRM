@@ -11,12 +11,16 @@ header { border-top: 0.7vh solid #ed443e; padding-top: 1.8vh; letter-spacing: 0.
 h1 { margin: 3.2vh 0 1.5vh; font-size: 7vh; line-height: 1; }
 p { margin: 1.5vh 0; }
 .label { margin-top: 3.8vh; color: #beb8ad; font-size: 1.9vh; letter-spacing: 0.12em; }
-button, input, select { font: inherit; color: #f3efe9; background: #323639; border: 0.2vh solid #777674; padding: 1.25vh 2.3vh; margin: 0 0.7vh 0.9vh 0; }
+button, input { font: inherit; color: #f3efe9; background: #323639; border: 0.2vh solid #777674; padding: 1.25vh 2.3vh; margin: 0 0.7vh 0.9vh 0; }
 button:hover, button:focus, input:focus { background: #494a49; border-color: #faf4e9; }
 button.chosen { background: #eeeae2; color: #161819; }
 button.primary { background: #aa312d; }
 button:disabled { background: #292b2c; color: #99958f; border-color: #4a4b49; }
 input { width: 21em; max-width: 90%; }
+#area { position: relative; }
+#areaButton:after { content: "\25be"; margin-left: 1.6vh; }
+#areaOptions { position: absolute; top: 100%; left: 0; z-index: 1; min-width: 100%; background: #323639; }
+#areaOptions button { display: block; width: 100%; margin: 0; text-align: left; white-space: nowrap; }
 #status { min-height: 3vh; color: #e8cbbb; }
 #actions { margin-top: 3.2vh; }
 </style>
@@ -33,7 +37,12 @@ input { width: 21em; max-width: 90%; }
   </div>
   <div id="lobby" style="display:none">
     <p class="label">PLAYERS</p><p id="roster">Waiting for the server roster...</p>
-    <p class="label">DESTINATION</p><div id="maps"></div><select id="area" aria-label="Area" style="display:none"></select><p id="destination"></p>
+    <p class="label">DESTINATION</p><div id="maps"></div>
+    <div id="area" style="display:none">
+      <button id="areaButton" aria-controls="areaOptions" aria-expanded="false" disabled></button>
+      <div id="areaOptions" role="group" aria-label="Checkpoints" style="display:none"></div>
+    </div>
+    <p id="destination"></p>
     <p class="label">GAME MODE</p><div id="modes"></div>
   </div>
   <div id="actions"><button id="submit" class="primary" disabled>Connecting...</button>
@@ -48,11 +57,13 @@ input { width: 21em; max-width: 90%; }
     function show(id) { byId(id).style.display = 'block'; }
     function status(text) { byId('status').textContent = text; }
     var submit = byId('submit'), input = byId('address');
+    var area = byId('area'), areaButton = byId('areaButton'), areaOptions = byId('areaOptions');
     var ready = false, pending = false, count = 0, selected = config.maps[0], confirmed = '', confirmedMode = 0;
     var modeNames = ['', 'Cooperative', 'Deathmatch', 'Survival'], selectedMode = config.mode;
     function refresh() {
         var matches = selected.episode === confirmed && confirmedMode === selectedMode;
         if (!config.lobby) { submit.disabled = !ready || pending; return; }
+        areaButton.disabled = !ready;
         submit.disabled = !ready || !config.host || count !== 2 || !matches;
         if (!config.host) {
             status('The host starts the level for both players.');
@@ -64,24 +75,37 @@ input { width: 21em; max-width: 90%; }
             status(config.autoStart ? 'Both players ready. Starting...' : 'Both players ready.');
         }
     }
+    function showAreaOptions(open) {
+        areaOptions.style.display = open ? 'block' : 'none';
+        areaButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
     function select(map) {
         selected = map;
-        var area = byId('area');
+        showAreaOptions(false);
         area.style.display = selectedMode === 3 ? 'none' : 'inline-block';
-        area.options.length = 0;
+        areaButton.textContent = map.spawn;
+        areaOptions.textContent = '';
         byId('destination').textContent = selectedMode === 3 ? map.arena : '';
-        for (var i = 0; i < config.maps.length; i++) {
-            if (config.maps[i].label === map.label) {
-                var opt = document.createElement('option');
-                opt.textContent = config.maps[i].spawn;
-                opt.value = i;
-                area.appendChild(opt);
-                opt.selected = config.maps[i] === map;
+        config.maps.forEach(function (entry, i) {
+            if (entry.label === map.label) {
+                var option = document.createElement('button');
+                option.textContent = entry.spawn;
+                option.className = entry === map ? 'chosen' : '';
+                option.onclick = function () {
+                    choose(entry);
+                    areaButton.focus();
+                };
+                areaOptions.appendChild(option);
             }
             var button = byId('map-' + i);
-            if (button) button.className = config.maps[i].label === map.label ? 'chosen' : '';
-        }
+            if (button) button.className = entry.label === map.label ? 'chosen' : '';
+        });
         refresh();
+    }
+    function choose(map) {
+        if (!ready) return;
+        select(map);
+        engine.trigger('uiOnSelectedLevelChanged', config.world, map.episode);
     }
     function validIPv4(text) {
         var parts = text.split('.');
@@ -123,21 +147,26 @@ input { width: 21em; max-width: 90%; }
         byId('leave').onclick = function () { engine.trigger('uiOnExitLobbyPressed'); };
         submit.textContent = 'Start level';
         if (config.host) {
-            byId('area').onchange = function () {
-                var map = config.maps[this.value];
-                select(map);
-                engine.trigger('uiOnSelectedLevelChanged', config.world, map.episode);
+            areaButton.onclick = function () {
+                showAreaOptions(areaOptions.style.display === 'none');
             };
+            area.onkeydown = function (event) {
+                if (event.keyCode === 27 && areaOptions.style.display !== 'none') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    showAreaOptions(false);
+                    areaButton.focus();
+                }
+            };
+            document.addEventListener('click', function (event) {
+                if (!area.contains(event.target)) showAreaOptions(false);
+            });
             config.maps.forEach(function (map, i) {
                 if (i && config.maps[i - 1].label === map.label) return;
                 var button = document.createElement('button');
                 button.id = 'map-' + i;
                 button.textContent = map.label;
-                button.onclick = function () {
-                    if (!ready) return;
-                    select(map);
-                    engine.trigger('uiOnSelectedLevelChanged', config.world, map.episode);
-                };
+                button.onclick = function () { choose(map); };
                 byId('maps').appendChild(button);
             });
             modeNames.forEach(function (name, mode) {
