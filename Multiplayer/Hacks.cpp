@@ -404,6 +404,7 @@ static bool isAbilityReplica(void* instance)
 
 static InterpolateBone retailInterpolateBone;
 static thread_local bool suppressCameraBone;
+static thread_local NLTransform* cameraBoneOutput;
 
 using SetAnimationPrediction = void (*)(NLComponent*, bool);
 using EnableParameterWriting = void (*)(void*, bool);
@@ -477,7 +478,13 @@ static void interpolateCameraBone(const void* storage, NLTransform* bone, unsign
     const void* caller = _ReturnAddress();
     const bool cameraBone = caller == image + 0x4B6CE3;
     const bool parentBone = caller == image + 0x4B6CF6;
+    if (!cameraBone && !parentBone) {
+        retailInterpolateBone(storage, bone, index, fraction);
+        return;
+    }
+
     if (cameraBone) {
+        cameraBoneOutput = bone;
         suppressCameraBone = false;
         if (hosting && followedAvatar == (clientOwner | playerLayer::jesse)) {
             NLEntity* host = entityForID(serverOwner | playerLayer::jesse);
@@ -487,10 +494,19 @@ static void interpolateCameraBone(const void* storage, NLTransform* bone, unsign
             suppressCameraBone = predictions::suppressLocomotionCameraBone();
         }
     }
-    if ((cameraBone || parentBone) && suppressCameraBone)
-        *bone = {{0, 0, 0, 1}, {}};
-    else
+    const NLTransform neutral{{0, 0, 0, 1}, {}};
+    if (!suppressCameraBone) {
         retailInterpolateBone(storage, bone, index, fraction);
+        if (validRotation(bone->rotation) && validPosition(bone->position))
+            return;
+
+        // The native camera consumes both samples after the parent call.
+        // An invalid pose would leave it stuck on the last valid eye transform.
+        if (parentBone)
+            *cameraBoneOutput = neutral;
+        suppressCameraBone = true;
+    }
+    *bone = neutral;
 }
 
 void installCameraBoneOverride(InterpolateBone interpolate)

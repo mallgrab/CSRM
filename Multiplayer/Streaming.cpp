@@ -13,8 +13,7 @@ constexpr size_t preUpdateAction = 0x11902AC, multiplayerWorldUpdateVtable = 0xD
 
 size_t gameplaySize(const GameplayFrame& frame)
 {
-    return offsetof(GameplayFrame, props) + frame.propCount * sizeof(PropPose) +
-           frame.enemyCount * sizeof(EnemyPose) + frame.fracture.count * sizeof(BoneMatrix);
+    return offsetof(GameplayFrame, enemies) + frame.enemyCount * sizeof(EnemyPose);
 }
 
 NLLoadingParameters* makeLevelParameters(NLLoadingParameters* result, int mode, const NLString* world,
@@ -52,19 +51,23 @@ void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStr
     ReleaseSRWLockShared(&frameLock);
 
     frame.frame = to;
-    size_t size = gameplaySize(frame);
-    FrameFooter footer{(uint32_t)size, frameMagic};
-    size_t used = packet->cursor - packet->data;
+    const size_t used = packet->cursor - packet->data;
+    const size_t capacity = min(packet->capacity, (size_t)262144); // client frame receive buffer
+    if (used > capacity || sizeof(FrameFooter) > capacity - used)
+        return;
 
-    if (frame.version && used <= packet->capacity && size + sizeof(footer) <= packet->capacity - used) {
-        size_t prefix = offsetof(GameplayFrame, props) + frame.propCount * sizeof(PropPose);
-        size_t enemies = frame.enemyCount * sizeof(EnemyPose);
-        memcpy(packet->cursor, &frame, prefix);
-        memcpy(packet->cursor + prefix, frame.enemies, enemies);
-        memcpy(packet->cursor + prefix + enemies, frame.bones, frame.fracture.count * sizeof(BoneMatrix));
-        memcpy(packet->cursor + size, &footer, sizeof(footer));
-        packet->cursor += size + sizeof(footer);
-    }
+    const size_t room = capacity - used - sizeof(FrameFooter);
+    const auto* server = CONTAINING_RECORD(facade, NLMultiplayerServer, stateFacade);
+    uint32_t orderSize = enabled == &server->peers[1].enabled ?
+        writePropOrder(packet->cursor, room, to, server->peers[1]) : 0;
+    uint32_t size = frame.version && gameplaySize(frame) <= room - orderSize ? (uint32_t)gameplaySize(frame) : 0;
+    if (!size && !orderSize)
+        return;
+
+    FrameFooter footer{size, orderSize, frameMagic};
+    memcpy(packet->cursor + orderSize, &frame, size);
+    memcpy(packet->cursor + orderSize + size, &footer, sizeof(footer));
+    packet->cursor += orderSize + size + sizeof(footer);
 }
 
 bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsigned inputFrame, NLStream* packet, int role)
@@ -77,36 +80,33 @@ bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsig
     if (!length)
         length = packet->capacity;
 
-    if (length > packet->capacity || length < sizeof(FrameFooter) + offsetof(GameplayFrame, props))
+    constexpr size_t prefix = offsetof(GameplayFrame, enemies);
+    if (length > packet->capacity || length < sizeof(FrameFooter))
         return true;
 
     FrameFooter footer;
 
     memcpy(&footer, packet->data + length - sizeof(footer), sizeof(footer));
 
-    if (footer.magic != frameMagic || footer.size < offsetof(GameplayFrame, props) ||
-        footer.size > sizeof(GameplayFrame) || footer.size > length - sizeof(footer))
+    if (footer.magic != frameMagic || footer.size > sizeof(GameplayFrame) ||
+        footer.size > length - sizeof(footer) || footer.propOrderSize > length - sizeof(footer) - footer.size)
+        return true;
+
+    const Byte* data = packet->data + length - sizeof(footer) - footer.size;
+    if (footer.propOrderSize)
+        readPropOrder(data - footer.propOrderSize, footer.propOrderSize);
+    if (footer.size < prefix)
         return true;
 
     GameplayFrame frame{};
+    memcpy(&frame, data, prefix);
 
-    const Byte* data = packet->data + length - sizeof(footer) - footer.size;
-    memcpy(&frame, data, offsetof(GameplayFrame, props));
-
-    if (frame.frame != to || frame.version != gameplayVersion || frame.propCount > propLimit ||
+    if (frame.frame != to || frame.version != gameplayVersion ||
         frame.healthEffect[0] > dead || frame.healthEffect[1] > dead ||
-        frame.enemyCount > enemyLimit || frame.arenaEnemyCount > frame.enemyCount || frame.fracture.count > bonesPerPage ||
-        frame.fracture.first % bonesPerPage || frame.fracture.first + frame.fracture.count > frame.fracture.total ||
-        (!frame.fracture.visible && frame.fracture.total) ||
-        frame.fracture.subMesh > 1 || frame.fracture.visible > 1 || footer.size != gameplaySize(frame))
+        frame.enemyCount > enemyLimit || frame.arenaEnemyCount > frame.enemyCount || footer.size != gameplaySize(frame))
         return true;
 
-    data += offsetof(GameplayFrame, props);
-    memcpy(frame.props, data, frame.propCount * sizeof(PropPose));
-    data += frame.propCount * sizeof(PropPose);
-    memcpy(frame.enemies, data, frame.enemyCount * sizeof(EnemyPose));
-    data += frame.enemyCount * sizeof(EnemyPose);
-    memcpy(frame.bones, data, frame.fracture.count * sizeof(BoneMatrix));
+    memcpy(frame.enemies, data + prefix, footer.size - prefix);
 
     AcquireSRWLockExclusive(&frameLock);
 
@@ -228,10 +228,10 @@ void createGuestWorldBaseline(NLWorldFacade* facade, int role)
 
 void enterServerLoading(NLServerLoadingState* state)
 {
+    beginServerPropOrder();
     roundState = {};
     clearServerReplay();
     loadedPlayers = 0;
-    clearServerPhysics();
     memset(respawns, 0, sizeof(respawns));
 
     AcquireSRWLockExclusive(&frameLock);
@@ -301,6 +301,8 @@ void updateSectorUnload(NLWorldLoader* loader, const NLLoadingParameters& parame
 void updateServerLoading(NLServerLoadingState* state, float deltaTime)
 {
     updateSectorUnload(state->loader, state->parameters);
+    if (state->serverFinished)
+        finishServerPropLoad();
     callStateMethod(serverLoadingTick, state, deltaTime);
 }
 
@@ -309,7 +311,6 @@ void enterLoading(NLLoadingState* state)
     clearLevelReplay();
     resetHud();
     lastModels = {};
-    clearClientPhysics();
     memset(spawnedWeapons, 0, sizeof(spawnedWeapons));
     memset(spawnedEnemies, 0, sizeof(spawnedEnemies));
     memset(displayRoots, 0, sizeof(displayRoots));
@@ -332,6 +333,7 @@ void enterLoading(NLLoadingState* state)
     loadingLanWorld = (parameters.mode == 3 || parameters.mode == 5) && findDestination(world, parameters.episode.string.text);
 
     if (loadingLanWorld) {
+        beginClientPropOrder();
         if (!hosting)
             at<Byte>(serverStreamingReady) = 0;
 

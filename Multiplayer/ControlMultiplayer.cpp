@@ -64,16 +64,6 @@ uint64_t spawnedEnemies[enemyLimit];
 EnemyModels lastModels;
 uint32_t displayRoots[enemyLimit];
 InitializePhysics initializePhysics;
-UpdateRenderOutputPins updateRenderOutputPins;
-BreakEvents syncBreakEvents;
-GetBodyCount bodyCount;
-GetBodyLayer getBodyLayer;
-SetBodyLayer setBodyLayer;
-GetBodyGravity getBodyGravity;
-SetBodyGravity setBodyGravity;
-GetPivot getPivot;
-GetPackageRoot getPackageRoot;
-SetPivot setPivot;
 Teleport teleport;
 SetWorldTransform setPreviousWorldTransform, setWorldTransform;
 GetClientSpawner clientSpawner;
@@ -140,8 +130,10 @@ bool install()
         !pointsToEntry(multiplayerClientVtable + 256, 0x431E50) ||
         !pointsToEntry(reconcileSlot, predictions::restoreAndReplay) ||
         at<EnableManager>(enableManagerSlot) != enableManager || at<InitializePhysics>(0xCDD0E0) != initializePhysics ||
+        *(const Byte**)(coreImage + addCollisionPackageSlot) != physicsImage + addCollisionPackageEntry ||
+        at<FlushSceneQueries>(flushSceneQueriesSlot) != flushSceneQueries ||
         (patchSceneFlags && memcmp(sceneFlags, stockRigidSceneFlags, sizeof(stockRigidSceneFlags)) != 0) ||
-        at<BreakEvents>(0xCDBC88) != syncBreakEvents || *(RPCCallerIndex*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
+        *(RPCCallerIndex*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
         at<ServerAction>(serverActionSlot) != sendServerAction ||
         at<lobby::ClearString>(0xCDE420) != clearString ||
         !pointsToEntry(soundUpdateSlot, soundUpdate) || !pointsToEntry(serverQueueInputSlot, serverQueueInput) || !pointsToEntry(serverReadInputSlot, serverReadInput) ||
@@ -167,10 +159,11 @@ bool install()
     WritableRegion highlight(0xCDE7F0, sizeof(copyOwnership));
     WritableRegion messages(multiplayerClientVtable + 256, reconcileSlot - (multiplayerClientVtable + 256) + sizeof(void*));
     WritableRegion subscriptions(enableManagerSlot, sizeof(EnableManager));
-    WritableRegion breaks(0xCDBC88, sizeof(BreakEvents));
     WritableRegion caller(0x58C6A0, sizeof(rpcCallerIndex), coreImage);
     WritableRegion ai(aiEndFrameSlot, sizeof(AIFrame));
     WritableRegion physicsInit(0xCDD0E0, sizeof(initializePhysics));
+    WritableRegion addCollision(addCollisionPackageSlot, sizeof(&addOrderedCollisionPackage), coreImage);
+    WritableRegion flushQueries(flushSceneQueriesSlot, sizeof(flushSceneQueries));
     WritableRegion rigidScene(rigidSceneFlags, sizeof(stockRigidSceneFlags), physicsImage, PAGE_EXECUTE_READWRITE);
     WritableRegion cameraRay(predictions::castFatRaySlot, sizeof(void*));
     WritableRegion cameraBone(interpolateBoneSlot, sizeof(InterpolateBone));
@@ -210,9 +203,9 @@ bool install()
     WritableRegion readDelta(applyDeltaSlot, sizeof(ApplyDelta));
 
     if (!abilityRole.writable || !states.writable || !serverLoad.writable || !pause.writable || !mutex.writable || !subscriptions.writable || !actions.writable || !loading.writable ||
-        !episodeName.writable || !physicsInit.writable || !rigidScene.writable || !cameraRay.writable || !cameraBone.writable || !sound.writable ||
+        !episodeName.writable || !physicsInit.writable || !addCollision.writable || !flushQueries.writable || !rigidScene.writable || !cameraRay.writable || !cameraBone.writable || !sound.writable ||
         !pageLoader.writable || !pageBindings.writable || !resources.writable || !creation.writable ||
-        !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !breaks.writable || !caller.writable ||
+        !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
         !archives.writable || !avatars.writable || !placement.writable ||
         !input.writable || !animationSetup.writable || !animationPrediction.writable || (hosting && !gameEvents.writable) ||
@@ -249,6 +242,8 @@ bool install()
         FlushInstructionCache(GetCurrentProcess(), sceneFlags, sizeof(enhancedRigidSceneFlags));
     }
     at<InitializePhysics>(0xCDD0E0) = &initializeLanPhysics;
+    *(decltype(&addOrderedCollisionPackage)*)(coreImage + addCollisionPackageSlot) = &addOrderedCollisionPackage;
+    at<FlushSceneQueries>(flushSceneQueriesSlot) = &flushOrderedSceneQueries;
     at<CopyOwnership>(0xCDE7F0) = &resolveHighlightOwner;
     at<void (*)(NLMultiplayerClient*, ClientMessage*)>(multiplayerClientVtable + 256) = &queueClientMessage;
     if (frameTicks)
@@ -260,7 +255,6 @@ bool install()
     if (hosting) {
         at<decltype(&postLanGameEvent)>(postGameEventSlot) = &postLanGameEvent;
         *(RPCCallerIndex*)(coreImage + 0x58C6A0) = &identifyLoadingPlayer;
-        at<BreakEvents>(0xCDBC88) = &rememberBreak;
         at<void (*)(NLServerLoadingState*, float)>(serverLoadingTickSlot) = &updateServerLoading;
         at<void (*)(NLServerLoadingState*)>(serverLoadingEnterSlot) = &enterServerLoading;
         at<void (*)(NLTimelineComponent*)>(setupTimelineSlot) = &setupLanTimeline;
@@ -346,6 +340,7 @@ void initialize(HMODULE plugin)
     physicsImage = (Byte*)physics;
 
     initializePhysics = exported<InitializePhysics>(physics, "?init@physics@@YAXXZ");
+    flushSceneQueries = exported<FlushSceneQueries>(physics, "?flushQueryUpdates@PhysicsScene@physics@@QEAAXXZ");
     interpolateBone = exported<InterpolateBone>(GetModuleHandleW(L"puppet_rmdwin7_f.dll"),
         "?interpolateBone@BoneStorage@puppet@@QEBAXAEAVSIMDTransform@m@@IM@Z");
     rpcCallerIndex = exported<RPCCallerIndex>(net, "?getCallerIndex@RPCContext@net@@QEBAHXZ");
@@ -355,17 +350,6 @@ void initialize(HMODULE plugin)
     serverLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ServerGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
     clientLoadEpisode = exported<LoadEpisode>(core, "?startLoadingEpisode@ClientGameSession@coregame@@QEAAXAEBV?$InplaceString@$0EA@@r@@0_N@Z");
 
-    updateRenderOutputPins = exported<UpdateRenderOutputPins>(core, "?updateRenderOutputPins@DynamicCollisionComponent@coregame@@AEAAXXZ");
-    syncBreakEvents = exported<BreakEvents>(core, "?syncBreakEvents@DynamicCollisionComponent@coregame@@QEAAXAEAV?$Vector@VBreakEvent@CollisionPackage@physics@@V?$ScratchPadAllocator@VBreakEvent@CollisionPackage@physics@@@r@@@r@@00@Z");
-    getPackageRoot = exported<GetPackageRoot>(physics, "?getWorldFromLocalTransform@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@M@Z");
-    bodyCount = exported<GetBodyCount>(physics, "?getBodyCount@CollisionPackage@physics@@QEBA_KXZ");
-    getBodyLayer = exported<GetBodyLayer>(physics, "?getLayer@CollisionPackage@physics@@QEBAGH@Z");
-    setBodyLayer = exported<SetBodyLayer>(physics, "?setLayer@CollisionPackage@physics@@QEAAXHG@Z");
-    getBodyGravity = exported<GetBodyGravity>(physics, "?getGravityEnabled@CollisionPackage@physics@@QEBA_NH@Z");
-    setBodyGravity = exported<SetBodyGravity>(physics, "?setGravityEnabled@CollisionPackage@physics@@QEAAXH_N@Z");
-
-    getPivot = exported<GetPivot>(physics, "?getWorldFromPivot@CollisionPackage@physics@@QEBA?AVSIMDTransform@m@@H@Z");
-    setPivot = exported<SetPivot>(physics, "?setWorldFromPivot@CollisionPackage@physics@@QEAAXHVSIMDTransform@m@@@Z");
     setWorldTransform = exported<SetWorldTransform>(core, "?setWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
     setPreviousWorldTransform = exported<SetWorldTransform>(core, "?setPreviousWorldTransform@TransformComponentState@coregame@@AEAAXVSIMDTransform@m@@@Z");
 
@@ -410,10 +394,8 @@ void initialize(HMODULE plugin)
 
     configureFrameCap(fps);
 
-    if (!initializePhysics || !interpolateBone || !serverLoadEpisode || !clientLoadEpisode || !buildDelta || !applyDelta ||
-        !updateRenderOutputPins || !bodyCount || !getPivot || !setPivot ||
-        !getBodyLayer || !setBodyLayer || !getBodyGravity || !setBodyGravity ||
-        !rpcCallerIndex || !streamedResourceType || !readyResource || !instantiated || !syncBreakEvents || !getPackageRoot ||
+    if (!initializePhysics || !flushSceneQueries || !interpolateBone || !serverLoadEpisode || !clientLoadEpisode || !buildDelta || !applyDelta ||
+        !rpcCallerIndex || !streamedResourceType || !readyResource || !instantiated ||
         !setWorldTransform || !setPreviousWorldTransform || !clientSpawner || !spawnProp || !despawnProp || !setItemHolder || !equipItem ||
         !originalMutex || !namedMutex ||
         !avatarSelectionFinished || !enableManager || !sendServerAction ||

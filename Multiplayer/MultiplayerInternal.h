@@ -68,15 +68,6 @@ typedef void (*SelectAvatars)(NLServerSession* session);
 typedef void (*CopyOwnership)(uint64_t*, const uint64_t*);
 
 typedef void (*InitializePhysics)(void);
-typedef void (*UpdateRenderOutputPins)(NLDynamicCollision*);
-typedef size_t (*GetBodyCount)(const NLCollisionPackage*);
-typedef uint16_t (*GetBodyLayer)(const NLCollisionPackage*, int body);
-typedef void (*SetBodyLayer)(NLCollisionPackage*, int body, uint16_t layer);
-typedef bool (*GetBodyGravity)(const NLCollisionPackage*, int body);
-typedef void (*SetBodyGravity)(NLCollisionPackage*, int body, bool enabled);
-typedef NLTransform* (*GetPivot)(const NLCollisionPackage*, NLTransform* result, int body);
-typedef NLTransform* (*GetPackageRoot)(const NLCollisionPackage*, NLTransform* result, float fraction);
-typedef void (*SetPivot)(NLCollisionPackage*, int body, const NLTransform* pose);
 typedef void (*SetWorldTransform)(NLTransformComponent*, const NLTransform*);
 typedef void* (*GetClientSpawner)(int role);
 typedef void (*SpawnProp)(void* spawner, const uint64_t* entityID, const uint64_t* archetype);
@@ -143,23 +134,9 @@ using FlowType = NLFlowNodeType* (*)(uint32_t);
 using PinByName = int (*)(NLFlowNodeType*, const char*);
 using PinAt = NLDeathPin* (*)(NLFlowNodeType*, unsigned);
 using ClearAvatar = void (*)(NLServerSession*, NLEntity*);
-using BreakEvents = void (*)(NLDynamicCollision*, NLVector*, NLVector*, NLVector*);
-
 constexpr uint64_t clientOwner = 2ULL << 62, serverOwner = 3ULL << 62;
-// Each stock Shield can hold 50 separate bodies. Leave room for Launch and
-// recently released bodies while both players keep their Shields raised.
-constexpr int playerLimit = 2, propLimit = 128;
-constexpr int enemyLimit = 32, bonesPerPage = 32;
+constexpr int playerLimit = 2, enemyLimit = 32;
 enum HealthEffect : uint8_t { noHealthSample, healthy, lowHealth, criticalHealth, dead };
-
-struct PropPose {
-    uint64_t id, archetype;
-    float rotation[4], position[3];
-    int32_t body;
-    float rootRotation[4], rootPosition[3];
-    uint16_t layer;
-    uint8_t gravity, reserved;
-};
 
 struct EquippedWeapon {
     uint64_t id, archetype;
@@ -184,16 +161,6 @@ struct EnemyPose {
     uint8_t dynamic, hidden, meshHidden;
 };
 
-struct BoneMatrix { float values[12]; };
-
-struct Fracture {
-    uint64_t id, archetype;
-    NLTransform world;
-    uint32_t visibility;
-    uint16_t total, first;
-    uint8_t count, visible, subMesh;
-};
-
 struct ReplayReply {
     uint32_t request, sharedRecording;
     float position[3];
@@ -204,7 +171,7 @@ struct ReplayReply {
 struct GameplayFrame {
     uint32_t frame;
     HealthEffect healthEffect[playerLimit];
-    uint8_t propCount, version;
+    uint8_t version;
     predictions::WorldAbilityMotion abilityMotion[playerLimit];
     EquippedWeapon equipment[playerLimit];
     GuestHudState guestHud;
@@ -212,20 +179,17 @@ struct GameplayFrame {
     uint8_t cameraMode; // Zero until the host publishes a mode; otherwise native mode + 1
     uint8_t enemyCount, arenaEnemyCount;
     ReplayReply replayReply;
-    Fracture fracture;
-    PropPose props[propLimit];
     EnemyPose enemies[enemyLimit];
-    BoneMatrix bones[bonesPerPage];
 };
 
 struct FrameFooter {
-    uint32_t size, magic;
+    uint32_t size, propOrderSize, magic;
 };
 
 constexpr uint32_t frameMagic = 0x4D525343; // CSRM
-constexpr uint8_t gameplayVersion = 17;
+constexpr uint8_t gameplayVersion = 19;
 
-static_assert(sizeof(PropPose) == 80 && sizeof(EnemyPose) == 64 && sizeof(BoneMatrix) == 48);
+static_assert(sizeof(EnemyPose) == 64);
 
 struct EnemyModels {
     unsigned missing, hidden, waiting, rendered;
@@ -283,23 +247,12 @@ extern GameplayFrame serverGameplay, clientGameplay;
 extern SRWLOCK frameLock;
 extern bool receivedGameplay;
 extern ULONGLONG receivedAt;
-extern uint32_t simulationFrame;
 extern PlayerRespawn respawns[playerLimit];
 extern ModeRound roundState;
 extern uint64_t followedAvatar;
 extern NLGameClientController* replayController;
 extern uint32_t displayRoots[enemyLimit];
 extern InitializePhysics initializePhysics;
-extern UpdateRenderOutputPins updateRenderOutputPins;
-extern BreakEvents syncBreakEvents;
-extern GetBodyCount bodyCount;
-extern GetBodyLayer getBodyLayer;
-extern SetBodyLayer setBodyLayer;
-extern GetBodyGravity getBodyGravity;
-extern SetBodyGravity setBodyGravity;
-extern SetPivot setPivot;
-extern GetPivot getPivot;
-extern GetPackageRoot getPackageRoot;
 extern Teleport teleport;
 extern SetWorldTransform setPreviousWorldTransform, setWorldTransform;
 extern Instantiated instantiated;
@@ -440,6 +393,20 @@ void applyEquippedWeapons(const GameplayFrame& frame);
 
 void finishServerAIFrame(NLBonsaiManager* manager, float deltaTime);
 void resetGameplayForMenu();
+constexpr size_t addCollisionPackageSlot = 0x58C828; // coregame
+constexpr size_t addCollisionPackageEntry = 0x08F3D0; // physics
+constexpr size_t flushSceneQueriesSlot = 0xCDCDC8;
+using FlushSceneQueries = void (*)(void*);
+extern FlushSceneQueries flushSceneQueries;
+void addOrderedCollisionPackage(NLCollisionPackage* package);
+void beginServerPropOrder();
+void finishServerPropLoad();
+void beginClientPropOrder();
+void finishClientPropLoad();
+void flushOrderedSceneQueries(void* scene);
+void clearPropOrder();
+uint32_t writePropOrder(Byte* target, size_t capacity, uint32_t frame, const NLPeerFrames& peer);
+void readPropOrder(const Byte* data, uint32_t size);
 void bindPresentationPins();
 void handleInGameAction(NLInGameState* inGame, const uint32_t* action);
 void updateLanInGame(NLInGameState* inGame, float deltaTime);
@@ -471,7 +438,6 @@ void restartPlacedEncounter(NLEntity* entity, NLPreplacedEncounter* encounter, N
 void revealEncounterCharacters(const NLVector& characters);
 void resetCapsule(NLCharacterControllerState* state, NLPhysicsController* body, const NLTransform& pose);
 bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInputFrame*, const NLCharacterInputFrame*));
-void collectPropPoses(GameplayFrame& frame);
 void tuneStairSweep(Byte* physics);
 NLManagerMask networkedLayers(NLWorldFacade* facade, const NLManagerMask& enabled);
 
@@ -488,15 +454,7 @@ void bindAnimationPins();
 NLNamedMutex* createProfileMutex(NLNamedMutex* result, const NLLevelName*, bool owned);
 void resolveHighlightOwner(uint64_t* target, const uint64_t* owner);
 void queueClientMessage(NLMultiplayerClient* client, ClientMessage* event);
-void bindPropRenderPin();
-void rememberBreak(NLDynamicCollision* collision, NLVector* a, NLVector* b, NLVector* c);
-void collectFracture(GameplayFrame& frame, float dt);
-void trackHeldProps(NLEntity* avatar);
-void applyFracture(const GameplayFrame& frame);
-void applyPropPoses(const GameplayFrame& frame);
 void initializeLanPhysics();
-void clearServerPhysics();
-void clearClientPhysics();
 void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStream* packet, int role,
                         const NLManagerMask* enabled, const NLManagerMask* initial);
 bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsigned inputFrame, NLStream* packet, int role);

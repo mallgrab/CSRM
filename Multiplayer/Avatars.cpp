@@ -110,6 +110,7 @@ void enterInGame(NLInGameState* state)
     enterReplayWindow();
 
     if (loadingLanWorld) {
+        finishClientPropLoad();
         NLClientSession* session = state->state.client->session;
         NLClientController* controller = nullptr;
         NLEntity* avatar = nullptr;

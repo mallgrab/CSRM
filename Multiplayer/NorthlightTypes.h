@@ -1164,7 +1164,14 @@ struct NLHudDeathPin {
 };
 
 struct NLCollisionPackage {
-    unsigned char reserved[88];
+    void* state;
+    unsigned char reserved[66];
+    bool inScene;
+    unsigned char beforeOwner[5];
+    struct Owner {
+        void* vtable;
+        NLEntity* state;
+    }* owner;
     void* resource;
     unsigned char reserved2[176];
     NLVector bodies;
@@ -1213,6 +1220,8 @@ struct NLDynamicCollision {
     uint32_t setBonesPin;
     unsigned char reservedPackage[148];
     NLCollisionPackage* package;
+    unsigned char reservedScene;
+    bool wantsInScene;
 };
 
 struct NLRigidBody {
@@ -1643,6 +1652,8 @@ static_assert(offsetof(NLSurvivalRules, showLeaderboard) == 88 && offsetof(NLDam
 static_assert(offsetof(NLLaunchObject, propHandle) == 464 && offsetof(NLLaunchAbility, launchObjects) == 344);
 static_assert(offsetof(NLDynamicCollision, renderWorld) == 208 && offsetof(NLDynamicCollision, package) == 512);
 static_assert(offsetof(NLCollisionPackage, bodies) == 272 && offsetof(NLRigidBody, bodyIndex) == 168);
+static_assert(offsetof(NLCollisionPackage, inScene) == 74 && offsetof(NLCollisionPackage, owner) == 80);
+static_assert(offsetof(NLDynamicCollision, wantsInScene) == 0x209);
 
 static_assert(offsetof(NLServerSession, players) == 1768 && offsetof(NLGameClient, sessionCreated) == 920);
 static_assert(offsetof(NLGameClient, disconnectRequested) == 953 && offsetof(NLSessionManager, sessionActive) == 184);

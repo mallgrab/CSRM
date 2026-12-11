@@ -14,12 +14,9 @@ GameplayFrame serverGameplay, clientGameplay;
 SRWLOCK frameLock = SRWLOCK_INIT;
 bool receivedGameplay;
 ULONGLONG receivedAt;
-uint32_t simulationFrame;
 
 static void collectGameplay(float deltaTime)
 {
-    simulationFrame++;
-
     GameplayFrame frame{};
     frame.version = gameplayVersion;
     frame.replayReply = inputReplayReply();
@@ -27,7 +24,6 @@ static void collectGameplay(float deltaTime)
     NLServerSession* session = at<NLSessionManager*>(sessionManagerPtr)->server->session;
     updateModeRound(session, frame.score, deltaTime);
     collectEnemies(frame, session);
-    collectFracture(frame, deltaTime);
 
     NLPlayerStatus* campaignStatus = nullptr;
     NLGameInventory* campaignInventory = nullptr;
@@ -122,11 +118,7 @@ static void collectGameplay(float deltaTime)
 
         if (slot == 1)
             collectGuestHud(frame.guestHud, avatar, health, inventory);
-
-        trackHeldProps(avatar);
     }
-
-    collectPropPoses(frame);
 
     AcquireSRWLockExclusive(&frameLock);
     const NLHUDHealth& previousHealth = serverGameplay.guestHud.health;
@@ -162,6 +154,7 @@ void finishServerAIFrame(NLBonsaiManager* manager, float deltaTime)
 
 void resetGameplayForMenu()
 {
+    clearPropOrder();
     clearLevelReplay();
     resumeLanAnimationPrediction(nullptr);
     followedAvatar = 0;
@@ -174,7 +167,6 @@ void bindPresentationPins()
 {
     bindAnimationPins();
     bindHudDeathPin();
-    bindPropRenderPin();
 }
 
 void handleInGameAction(NLInGameState* inGame, const uint32_t* action)
@@ -220,8 +212,6 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
             receiveReplayReply(frame.replayReply);
         updateHealthEffect(inGame->hud, frame.healthEffect[slot]);
         showRoundScore(inGame->hud, frame.score);
-        applyPropPoses(frame);
-        applyFracture(frame);
         applyEnemies(frame);
         applyEquippedWeapons(frame);
     } else {
@@ -229,7 +219,7 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
     }
 
     // Possession and the movement graph have a native lifetime independent
-    // of our extra HUD/prop packet (including while that packet is late).
+    // of our extra gameplay packet (including while that packet is late).
     NLClientSession* session = inGame->state.client->session;
     NLGameClientController* controller = session && session->parameters.kind > 1 ? (NLGameClientController*)session->controller : nullptr;
     NLEntity* avatar = controller ? avatarObject(&controller->base) : nullptr;
