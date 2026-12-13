@@ -1165,7 +1165,10 @@ struct NLHudDeathPin {
 
 struct NLCollisionPackage {
     void* state;
-    unsigned char reserved[66];
+    unsigned char reserved[16];
+    NLVector bodyChunkOffsets;
+    NLVector chunks;
+    unsigned char beforeInScene[2];
     bool inScene;
     unsigned char beforeOwner[5];
     struct Owner {
@@ -1653,6 +1656,7 @@ static_assert(offsetof(NLLaunchObject, propHandle) == 464 && offsetof(NLLaunchAb
 static_assert(offsetof(NLDynamicCollision, renderWorld) == 208 && offsetof(NLDynamicCollision, package) == 512);
 static_assert(offsetof(NLCollisionPackage, bodies) == 272 && offsetof(NLRigidBody, bodyIndex) == 168);
 static_assert(offsetof(NLCollisionPackage, inScene) == 74 && offsetof(NLCollisionPackage, owner) == 80);
+static_assert(offsetof(NLCollisionPackage, bodyChunkOffsets) == 24 && offsetof(NLCollisionPackage, chunks) == 48);
 static_assert(offsetof(NLDynamicCollision, wantsInScene) == 0x209);
 
 static_assert(offsetof(NLServerSession, players) == 1768 && offsetof(NLGameClient, sessionCreated) == 920);

@@ -55,6 +55,7 @@ typedef bool (*ServerRunning)(const NLGameServer* server);
 typedef void (*WaitForAIJobs)(NLBonsaiManager* manager);
 typedef void (*SendManagerReady)(NLNetworkClient* client, Byte manager);
 typedef void* (*AllocateGameMemory)(size_t size, size_t alignment);
+typedef void (*DeleteGameMemory)(void*);
 typedef NLBufferedMemoryFile* (*MakeMemoryFile)(NLBufferedMemoryFile* file, const char* bytes, size_t size);
 typedef NLGlobalIDMap* (*GetGlobalIDMap)(void);
 typedef void* (*FindObject)(const NLGlobalIDMap* map, const uint64_t* id);
@@ -183,11 +184,11 @@ struct GameplayFrame {
 };
 
 struct FrameFooter {
-    uint32_t size, propOrderSize, magic;
+    uint32_t size, propOrderSize, propMotionSize, magic;
 };
 
-constexpr uint32_t frameMagic = 0x4D525343; // CSRM
-constexpr uint8_t gameplayVersion = 19;
+constexpr uint32_t frameMagic = 0x50525343; // CSRP
+constexpr uint8_t gameplayVersion = 22;
 
 static_assert(sizeof(EnemyPose) == 64);
 
@@ -229,6 +230,7 @@ extern ApplyDelta applyDelta;
 extern LoadStreamingFrame loadStreamingFrame;
 extern OpenArchive openArchive;
 extern AllocateGameMemory allocateGameMemory;
+extern DeleteGameMemory deleteGameMemory;
 extern MakeMemoryFile makeMemoryFile;
 extern GetGlobalIDMap globalIDMap;
 extern FindObject findObject;
@@ -396,14 +398,18 @@ void resetGameplayForMenu();
 constexpr size_t addCollisionPackageSlot = 0x58C828; // coregame
 constexpr size_t addCollisionPackageEntry = 0x08F3D0; // physics
 constexpr size_t flushSceneQueriesSlot = 0xCDCDC8;
+constexpr size_t postUpdateSceneSlot = 0xCDCCF8;
 using FlushSceneQueries = void (*)(void*);
+using PhysicsSceneUpdate = void (*)(void*);
 extern FlushSceneQueries flushSceneQueries;
+extern PhysicsSceneUpdate postUpdateScene;
 void addOrderedCollisionPackage(NLCollisionPackage* package);
 void beginServerPropOrder();
 void finishServerPropLoad();
 void beginClientPropOrder();
 void finishClientPropLoad();
 void flushOrderedSceneQueries(void* scene);
+void postUpdatePropScene(void* scene);
 void clearPropOrder();
 uint32_t writePropOrder(Byte* target, size_t capacity, uint32_t frame, const NLPeerFrames& peer);
 void readPropOrder(const Byte* data, uint32_t size);

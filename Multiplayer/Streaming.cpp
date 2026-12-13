@@ -1,4 +1,5 @@
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
 #include <intrin.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,22 +53,32 @@ void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStr
 
     frame.frame = to;
     const size_t used = packet->cursor - packet->data;
-    const size_t capacity = min(packet->capacity, (size_t)262144); // client frame receive buffer
+    const size_t capacity = packet->capacity;
     if (used > capacity || sizeof(FrameFooter) > capacity - used)
         return;
 
     const size_t room = capacity - used - sizeof(FrameFooter);
     const auto* server = CONTAINING_RECORD(facade, NLMultiplayerServer, stateFacade);
+    uint32_t size = frame.version && gameplaySize(frame) <= room ? (uint32_t)gameplaySize(frame) : 0;
+    // Keep prop traffic below the native reliable-frame cutoff. Gameplay
+    // still accompanies large native frames, as it does on the reliable path.
+    const size_t ordinaryLimit = min(capacity, (size_t)12040);
+    const size_t withGameplay = used + sizeof(FrameFooter) + size;
+    const size_t propRoom = ordinaryLimit > withGameplay ? ordinaryLimit - withGameplay : 0;
     uint32_t orderSize = enabled == &server->peers[1].enabled ?
-        writePropOrder(packet->cursor, room, to, server->peers[1]) : 0;
-    uint32_t size = frame.version && gameplaySize(frame) <= room - orderSize ? (uint32_t)gameplaySize(frame) : 0;
-    if (!size && !orderSize)
+        writePropOrder(packet->cursor, propRoom, to, server->peers[1]) : 0;
+    uint32_t motionSize = 0;
+    for (unsigned peer = 0; peer < playerLimit; peer++)
+        if (enabled == &server->peers[peer].enabled)
+            motionSize = writePropMotion(peer, packet->cursor + orderSize, propRoom - orderSize);
+    if (!size && !orderSize && !motionSize)
         return;
 
-    FrameFooter footer{size, orderSize, frameMagic};
-    memcpy(packet->cursor + orderSize, &frame, size);
-    memcpy(packet->cursor + orderSize + size, &footer, sizeof(footer));
-    packet->cursor += orderSize + size + sizeof(footer);
+    FrameFooter footer{size, orderSize, motionSize, frameMagic};
+    Byte* gameplay = packet->cursor + orderSize + motionSize;
+    memcpy(gameplay, &frame, size);
+    memcpy(gameplay + size, &footer, sizeof(footer));
+    packet->cursor = gameplay + size + sizeof(footer);
 }
 
 bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsigned inputFrame, NLStream* packet, int role)
@@ -88,13 +99,17 @@ bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsig
 
     memcpy(&footer, packet->data + length - sizeof(footer), sizeof(footer));
 
-    if (footer.magic != frameMagic || footer.size > sizeof(GameplayFrame) ||
-        footer.size > length - sizeof(footer) || footer.propOrderSize > length - sizeof(footer) - footer.size)
+    size_t body = length - sizeof(footer);
+    if (footer.magic != frameMagic || footer.size > sizeof(GameplayFrame) || footer.size > body ||
+        footer.propMotionSize > body - footer.size || footer.propOrderSize > body - footer.size - footer.propMotionSize)
         return true;
 
     const Byte* data = packet->data + length - sizeof(footer) - footer.size;
+    const Byte* motion = data - footer.propMotionSize;
     if (footer.propOrderSize)
-        readPropOrder(data - footer.propOrderSize, footer.propOrderSize);
+        readPropOrder(motion - footer.propOrderSize, footer.propOrderSize);
+    if (footer.propMotionSize)
+        readPropMotion(motion, footer.propMotionSize);
     if (footer.size < prefix)
         return true;
 

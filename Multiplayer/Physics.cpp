@@ -1,4 +1,5 @@
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
 #include <intrin.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 namespace lan {
 
 FlushSceneQueries flushSceneQueries;
+PhysicsSceneUpdate postUpdateScene;
 
 namespace {
 
@@ -118,6 +120,8 @@ void addOrderedCollisionPackage(NLCollisionPackage* package)
     if (deferred)
         return;
     addCollisionPackage(package);
+    if (role == serverOwner && package->inScene)
+        trackServerProp(id);
     if (record && package->inScene) {
         AcquireSRWLockExclusive(&propOrderLock);
         if (recordHost) {
@@ -137,7 +141,9 @@ void beginServerPropOrder()
     hostFinished = hostOverflow = sentComplete = serverLoaded = false;
     hostQuietSteps = 0;
     recordHost = true;
+    uint32_t level = hostLevel;
     ReleaseSRWLockExclusive(&propOrderLock);
+    beginServerPropMotion(level);
 }
 
 void finishServerPropLoad()
@@ -158,6 +164,7 @@ void beginClientPropOrder()
     waitStarted = settleStarted = 0;
     queueClient = true;
     ReleaseSRWLockExclusive(&propOrderLock);
+    beginClientPropMotion();
 }
 
 void finishClientPropLoad()
@@ -174,6 +181,7 @@ void clearPropOrder()
     guestLevel = priorGuestLevel = 0;
     pendingCount = 0;
     ReleaseSRWLockExclusive(&propOrderLock);
+    clearPropMotion();
 }
 
 static void insertClientPropOrder(void* scene)
@@ -273,9 +281,17 @@ void flushOrderedSceneQueries(void* scene)
             ReleaseSRWLockExclusive(&propOrderLock);
         } else if (scene == *(void**)(physicsImage + clientSceneSlot)) {
             insertClientPropOrder(scene);
+            applyPropMotion();
         }
     }
     flushSceneQueries(scene);
+}
+
+void postUpdatePropScene(void* scene)
+{
+    postUpdateScene(scene);
+    if (_ReturnAddress() == image + 0x5EB94A && scene == *(void**)(physicsImage + serverSceneSlot))
+        capturePropMotion();
 }
 
 uint32_t writePropOrder(Byte* target, size_t capacity, uint32_t frame, const NLPeerFrames& peer)

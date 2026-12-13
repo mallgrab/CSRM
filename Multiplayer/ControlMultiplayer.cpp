@@ -49,6 +49,7 @@ ApplyDelta applyDelta;
 LoadStreamingFrame loadStreamingFrame;
 OpenArchive openArchive;
 AllocateGameMemory allocateGameMemory;
+DeleteGameMemory deleteGameMemory;
 MakeMemoryFile makeMemoryFile;
 GetGlobalIDMap globalIDMap;
 FindObject findObject;
@@ -132,6 +133,7 @@ bool install()
         at<EnableManager>(enableManagerSlot) != enableManager || at<InitializePhysics>(0xCDD0E0) != initializePhysics ||
         *(const Byte**)(coreImage + addCollisionPackageSlot) != physicsImage + addCollisionPackageEntry ||
         at<FlushSceneQueries>(flushSceneQueriesSlot) != flushSceneQueries ||
+        at<PhysicsSceneUpdate>(postUpdateSceneSlot) != postUpdateScene ||
         (patchSceneFlags && memcmp(sceneFlags, stockRigidSceneFlags, sizeof(stockRigidSceneFlags)) != 0) ||
         *(RPCCallerIndex*)(coreImage + 0x58C6A0) != rpcCallerIndex ||
         at<ServerAction>(serverActionSlot) != sendServerAction ||
@@ -164,6 +166,7 @@ bool install()
     WritableRegion physicsInit(0xCDD0E0, sizeof(initializePhysics));
     WritableRegion addCollision(addCollisionPackageSlot, sizeof(&addOrderedCollisionPackage), coreImage);
     WritableRegion flushQueries(flushSceneQueriesSlot, sizeof(flushSceneQueries));
+    WritableRegion postUpdate(postUpdateSceneSlot, sizeof(postUpdateScene));
     WritableRegion rigidScene(rigidSceneFlags, sizeof(stockRigidSceneFlags), physicsImage, PAGE_EXECUTE_READWRITE);
     WritableRegion cameraRay(predictions::castFatRaySlot, sizeof(void*));
     WritableRegion cameraBone(interpolateBoneSlot, sizeof(InterpolateBone));
@@ -203,7 +206,8 @@ bool install()
     WritableRegion readDelta(applyDeltaSlot, sizeof(ApplyDelta));
 
     if (!abilityRole.writable || !states.writable || !serverLoad.writable || !pause.writable || !mutex.writable || !subscriptions.writable || !actions.writable || !loading.writable ||
-        !episodeName.writable || !physicsInit.writable || !addCollision.writable || !flushQueries.writable || !rigidScene.writable || !cameraRay.writable || !cameraBone.writable || !sound.writable ||
+        !episodeName.writable || !physicsInit.writable || !addCollision.writable || !flushQueries.writable || !postUpdate.writable ||
+        !rigidScene.writable || !cameraRay.writable || !cameraBone.writable || !sound.writable ||
         !pageLoader.writable || !pageBindings.writable || !resources.writable || !creation.writable ||
         !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
@@ -244,6 +248,8 @@ bool install()
     at<InitializePhysics>(0xCDD0E0) = &initializeLanPhysics;
     *(decltype(&addOrderedCollisionPackage)*)(coreImage + addCollisionPackageSlot) = &addOrderedCollisionPackage;
     at<FlushSceneQueries>(flushSceneQueriesSlot) = &flushOrderedSceneQueries;
+    if (hosting)
+        at<PhysicsSceneUpdate>(postUpdateSceneSlot) = &postUpdatePropScene;
     at<CopyOwnership>(0xCDE7F0) = &resolveHighlightOwner;
     at<void (*)(NLMultiplayerClient*, ClientMessage*)>(multiplayerClientVtable + 256) = &queueClientMessage;
     if (frameTicks)
@@ -341,6 +347,7 @@ void initialize(HMODULE plugin)
 
     initializePhysics = exported<InitializePhysics>(physics, "?init@physics@@YAXXZ");
     flushSceneQueries = exported<FlushSceneQueries>(physics, "?flushQueryUpdates@PhysicsScene@physics@@QEAAXXZ");
+    postUpdateScene = exported<PhysicsSceneUpdate>(physics, "?postUpdate@PhysicsScene@physics@@QEAAXXZ");
     interpolateBone = exported<InterpolateBone>(GetModuleHandleW(L"puppet_rmdwin7_f.dll"),
         "?interpolateBone@BoneStorage@puppet@@QEBAXAEAVSIMDTransform@m@@IM@Z");
     rpcCallerIndex = exported<RPCCallerIndex>(net, "?getCallerIndex@RPCContext@net@@QEBAHXZ");
@@ -378,6 +385,7 @@ void initialize(HMODULE plugin)
     openArchive = exported<OpenArchive>(rl, "??0FileArchive@r@@QEAA@AEAVBaseFile@1@W4Endianness@1@@Z");
     teleport = exported<Teleport>(core, "?teleport@TransformComponentState@coregame@@QEAAXVSIMDTransform@m@@0@Z");
     allocateGameMemory = exported<AllocateGameMemory>(rl, "?allocateMemory@r@@YAPEAX_K0@Z");
+    deleteGameMemory = exported<DeleteGameMemory>(rl, "?deleteMemory@r@@YAXPEAX@Z");
     makeMemoryFile = exported<MakeMemoryFile>(rl, "??0BufferedMemoryFile@r@@QEAA@PEBD_K@Z");
 
     globalIDMap = exported<GetGlobalIDMap>(rl, "?getInstance@GlobalIDMap@r@@SAPEAV12@XZ");
@@ -394,7 +402,7 @@ void initialize(HMODULE plugin)
 
     configureFrameCap(fps);
 
-    if (!initializePhysics || !flushSceneQueries || !interpolateBone || !serverLoadEpisode || !clientLoadEpisode || !buildDelta || !applyDelta ||
+    if (!initializePhysics || !flushSceneQueries || !postUpdateScene || !interpolateBone || !serverLoadEpisode || !clientLoadEpisode || !buildDelta || !applyDelta ||
         !rpcCallerIndex || !streamedResourceType || !readyResource || !instantiated ||
         !setWorldTransform || !setPreviousWorldTransform || !clientSpawner || !spawnProp || !despawnProp || !setItemHolder || !equipItem ||
         !originalMutex || !namedMutex ||
@@ -402,7 +410,7 @@ void initialize(HMODULE plugin)
         !serverRunning || !playerController || !avatarObject || !copyOwnership ||
         (fps && !present) || (headless && !validateHeadlessRendering(GetModuleHandleW(L"renderer_rmdwin7_f.dll"))) ||
         !updateEndOfFrame || !waitForAIJobs || !createWorldBaseline ||
-        !sendManagerReady || !sendClientAction || !openArchive || !allocateGameMemory || !makeMemoryFile ||
+        !sendManagerReady || !sendClientAction || !openArchive || !allocateGameMemory || !deleteGameMemory || !makeMemoryFile ||
         !globalIDMap || !findObject || !serverController || !serverPlayerCount || !bindAvatar || !selectAvatars ||
         !teleport || !lobby::prepare(plugin, exe, core, net, rl, ui) || !install()) {
         logMessage("LAN setup did not match this build. No changes applied.");
