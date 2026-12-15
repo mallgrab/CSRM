@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
 #include "Hacks.h"
 #include "PhysXSceneFlags.h"
 
@@ -225,6 +226,8 @@ bool install()
 
     if (!hosting && !useLocalPresentationCharacter())
         return false;
+    if (hosting && !installGuestLaunchAim())
+        return false;
 
     if (latencyMs) {
         if (hosting)
@@ -304,6 +307,8 @@ bool install()
     inputReplayAvailable = installInputReplay();
     if (!inputReplayAvailable)
         logMessage("Input replay hooks are unavailable on this build.");
+    if ((hosting || inputReplayAvailable) && !installLaunchPrediction())
+        logMessage("Launch prediction hooks are unavailable on this build.");
     return true;
 }
 

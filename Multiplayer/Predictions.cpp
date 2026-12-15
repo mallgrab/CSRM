@@ -587,6 +587,14 @@ void detach()
     local = {};
 }
 
+bool launchPickupAllowed()
+{
+    const auto* logic = local.abilityLogic;
+    return ownsAvatar() && logic && (local.authority.unlocks & 0x80) &&
+           local.authority.teleport == local.root->teleportSequence && !local.authority.dead &&
+           logic[996] && **(const Byte* const*)(logic + 672);
+}
+
 static bool ownsComponent(void* instance)
 {
     return ownsAvatar() && ((NLComponent**)instance)[1]->owner == local.root->component.owner;

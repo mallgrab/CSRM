@@ -1,4 +1,6 @@
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
+#include <ctype.h>
 #include <intrin.h>
 #include <math.h>
 #include <stdio.h>
@@ -54,6 +56,20 @@ struct ReplayPoseSample {
 };
 
 volatile LONG replayCommand;
+static volatile LONG macroRequested;
+static unsigned macroCount, macroNext;
+static uint32_t macroStartTick, macroSampleTick;
+static bool macroSampleReady;
+static NLCharacterInputFrame macroSample;
+enum MacroKeyState : Byte { macroUntouched, macroUp, macroDown };
+static MacroKeyState macroKeys[256];
+struct MacroEvent {
+    uint32_t tick;
+    Byte key;
+    MacroKeyState state;
+};
+static MacroEvent macroEvents[4096];
+
 bool inputReplayAvailable;
 HWND replayWindow;
 WNDPROC replayWindowProc;
@@ -125,8 +141,192 @@ ReplayReply inputReplayReply()
     return reply;
 }
 
+static unsigned macroKeyCode(const char* name)
+{
+    const struct { const char* name; unsigned vk; } namedKeys[] = {
+        {"Space", VK_SPACE}, {"Shift", VK_SHIFT}, {"Ctrl", VK_CONTROL}, {"Alt", VK_MENU},
+        {"Tab", VK_TAB}, {"Enter", VK_RETURN}, {"Backspace", VK_BACK}, {"Escape", VK_ESCAPE},
+        {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT}, {"Right", VK_RIGHT}
+    };
+    if (!name[1]) {
+        int c = toupper((unsigned char)name[0]);
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+            return c;
+    }
+    for (const auto& key : namedKeys)
+        if (_stricmp(name, key.name) == 0)
+            return key.vk;
+    return 0;
+}
+
+static unsigned loadInputMacro()
+{
+    FILE* file;
+    if (_wfopen_s(&file, L"ControlMacro.txt", L"rt") != 0) {
+        logMessage("Input macro: could not open ControlMacro.txt.");
+        return 0;
+    }
+
+    char line[256];
+    unsigned lineNumber = 0, count = 0, lastTick = 0;
+    bool valid = true;
+    while (fgets(line, sizeof(line), file)) {
+        lineNumber++;
+        if (!strchr(line, '\n') && !feof(file)) {
+            valid = false;
+            break;
+        }
+        char* text = line;
+        if (lineNumber == 1 && strncmp(text, "\xEF\xBB\xBF", 3) == 0)
+            text += 3;
+        if (char* comment = strstr(text, "//"))
+            *comment = '\0';
+        while (isspace((unsigned char)*text))
+            text++;
+        if (!*text)
+            continue;
+
+        char* end;
+        unsigned long tick = strtoul(text, &end, 10);
+        char name[16], state, extra;
+        if (!isdigit((unsigned char)*text) || !tick || tick > 0x7FFFFFFF || tick < lastTick ||
+            *end != ':' || sscanf_s(end + 1, "%15s %c %c", name, (unsigned)sizeof(name), &state, 1u, &extra, 1u) != 2 ||
+            (state != 'u' && state != 'd') || count == _countof(macroEvents)) {
+            valid = false;
+            break;
+        }
+        unsigned key = macroKeyCode(name);
+        if (!key) {
+            valid = false;
+            break;
+        }
+        macroEvents[count++] = {(uint32_t)tick, (Byte)key, state == 'd' ? macroDown : macroUp};
+        lastTick = tick;
+    }
+    if (!valid || ferror(file)) {
+        char message[96];
+        sprintf_s(message, "Input macro: invalid command on line %u of ControlMacro.txt.", lineNumber);
+        logMessage(message);
+        count = 0;
+    } else if (!count) {
+        logMessage("Input macro: ControlMacro.txt has no commands.");
+    }
+    fclose(file);
+    return count;
+}
+
+static bool sampleMacroBindings(const MacroKeyState* previous)
+{
+    Byte* inputImage = (Byte*)GetModuleHandleW(L"input_rmdwin7_f.dll");
+    if (!inputImage || (Byte*)GetProcAddress((HMODULE)inputImage, "?readDigital@InputManager@input@@QEAA_NH_N@Z") != inputImage + 0x6100)
+        return false;
+    Byte* manager = *(Byte**)(inputImage + 0x15790);
+    Byte* input = manager ? *(Byte**)(manager + 48) : nullptr;
+    if (!input)
+        return false;
+
+    // Sample the native keyboard bindings with scoped current/previous key states.
+    // Restore both snapshots before gameplay or UI can read the keyboard again.
+    auto* currentKeys = (uint16_t*)(input + 10);
+    auto* previousKeys = (uint16_t*)(input + 526);
+    uint16_t liveCurrent[256], livePrevious[256];
+    for (unsigned key = 0; key < _countof(macroKeys); key++) {
+        if (macroKeys[key] == macroUntouched)
+            continue;
+        liveCurrent[key] = currentKeys[key];
+        livePrevious[key] = previousKeys[key];
+        currentKeys[key] = macroKeys[key] == macroDown ? 0x8000 : 0;
+        previousKeys[key] = previous[key] == macroDown ? 0x8000 : 0;
+    }
+    auto& keyboardDevice = manager[56];
+    auto& readMode = *(uint32_t*)(manager + 64);
+    Byte liveDevice = keyboardDevice;
+    uint32_t liveMode = readMode;
+    keyboardDevice = 1;
+    readMode = 1; // Read the device directly instead of the render-frame action cache.
+    callStateMethod(0x336860, replayController, &macroSample, 0u);
+    readMode = liveMode;
+    keyboardDevice = liveDevice;
+    for (unsigned key = 0; key < _countof(macroKeys); key++) {
+        if (macroKeys[key] == macroUntouched)
+            continue;
+        currentKeys[key] = liveCurrent[key];
+        previousKeys[key] = livePrevious[key];
+    }
+    return true;
+}
+
+uint32_t inputReplayTick()
+{
+    return *(uint32_t*)(at<Byte**>(clientTimeSlot)[hosting ? 1 : 0] + 48);
+}
+
+static void updateInputMacro(bool canStart)
+{
+    bool requested = canStart && InterlockedExchange(&macroRequested, 0);
+    if (replayMode != replayNone && replayMode != replayRecord) {
+        macroCount = 0;
+        macroSampleReady = false;
+        return;
+    }
+    uint32_t tick = inputReplayTick();
+    if (macroSampleReady && macroSampleTick == tick)
+        return;
+    macroSampleReady = false;
+    if (requested && !macroCount) {
+        macroCount = loadInputMacro();
+        if (macroCount) {
+            macroNext = 0;
+            macroStartTick = tick;
+            memset(macroKeys, 0, sizeof(macroKeys));
+            char message[96];
+            sprintf_s(message, "Input macro: started at tick %u (%u commands).", tick, macroCount);
+            logMessage(message);
+        }
+    }
+    if (!macroCount)
+        return;
+
+    MacroKeyState previous[_countof(macroKeys)];
+    memcpy(previous, macroKeys, sizeof(previous));
+    uint32_t step = tick - macroStartTick + 1;
+    const bool finished = step > macroEvents[macroCount - 1].tick;
+    if (finished) {
+        for (auto& key : macroKeys)
+            if (key == macroDown)
+                key = macroUp;
+    } else {
+        while (macroNext < macroCount && macroEvents[macroNext].tick <= step) {
+            const MacroEvent& event = macroEvents[macroNext++];
+            macroKeys[event.key] = event.state;
+        }
+    }
+    macroSampleTick = tick;
+    macroSampleReady = sampleMacroBindings(previous);
+    if (!macroSampleReady || finished) {
+        macroCount = 0;
+        logMessage(finished ? "Input macro: finished." : "Input macro: native keyboard is unavailable.");
+    }
+}
+
+static void applyMacroInput(NLCharacterInputFrame* frame)
+{
+    constexpr size_t movement = offsetof(NLCharacterInputFrame, movement);
+    constexpr size_t look = offsetof(NLCharacterInputFrame, cameraInput);
+    constexpr size_t actions = offsetof(NLCharacterInputFrame, ability1);
+    constexpr size_t view = offsetof(NLCharacterInputFrame, cameraRotation);
+    memcpy(frame->movement, macroSample.movement, look - movement);
+    memcpy(&frame->ability1, &macroSample.ability1, view - actions);
+    memcpy(&frame->inventoryLeft, &macroSample.inventoryLeft, 4);
+}
+
 LRESULT CALLBACK inputReplayWindowProc(HWND window, UINT msg, WPARAM key, LPARAM details)
 {
+    if (msg == WM_KEYDOWN && key == 'B' && followedAvatar) {
+        if (!(details & (1L << 30)))
+            InterlockedExchange(&macroRequested, 1);
+        return 0;
+    }
     if (msg == WM_KEYDOWN && key >= VK_F6 && (key <= VK_F8 || (hosting && key == VK_F9))) {
         if (!(details & (1L << 30)))
             InterlockedExchange(&replayCommand, (LONG)(replayRecord + key - VK_F6));
@@ -156,6 +356,9 @@ void stopInputReplay()
     outgoingReplayRequest = {};
     replayResetReply = {};
     InterlockedExchange(&replayCommand, replayNone);
+    InterlockedExchange(&macroRequested, 0);
+    macroCount = 0;
+    macroSampleReady = false;
 }
 
 void clearLevelReplay()
@@ -178,11 +381,6 @@ void clearServerReplay()
     memset(pendingHalves, 0, sizeof(pendingHalves));
     sharedRecording = 0;
     sharedClipReady = false;
-}
-
-uint32_t inputReplayTick()
-{
-    return *(uint32_t*)(at<Byte**>(clientTimeSlot)[hosting ? 1 : 0] + 48);
 }
 
 float replayPositionErrorSq(const float* first, const float* second)
@@ -410,6 +608,8 @@ NLCharacterInputFrame* copyReplayInput(NLCharacterInputFrame* frame, const NLCha
     NLCharacterInputFrame* result = ((CopyInput)(image + 0x24D0B0))(frame, sample);
     if (const NLCharacterInputFrame* saved = replayInput())
         applyReplayInput(frame, saved);
+    else if (!hosting && macroSampleReady && macroSampleTick == inputReplayTick())
+        applyMacroInput(frame);
     return result;
 }
 
@@ -467,6 +667,7 @@ void beginReplayFrame(void* renderer)
 {
     if (_ReturnAddress() == image + 0x434E5D && !hosting && replayController && followedAvatar) {
         updateReplayTick();
+        updateInputMacro(false);
         NLEntity* avatar = entityForID(followedAvatar);
         if (replayMode == replayWaiting) {
             NLTransformComponent* root = avatar ? entityTransform(avatar) : nullptr;
@@ -482,25 +683,38 @@ void beginReplayFrame(void* renderer)
         } else if (outgoingReplayRequest.request && GetTickCount64() >= replayDeadline) {
             outgoingReplayRequest = {};
         }
-        if (replayMode == replayRecord)
-            recordReplayTick(replayController->input, avatar);
-        else if (const NLCharacterInputFrame* saved = replayInput()) {
+        const NLCharacterInputFrame* saved = replayInput();
+        if (saved || macroSampleReady) {
             NLGameClientController* controller = replayController;
             if (controller->publishedInput != &controller->input) {
                 // A fixed step can run without a render sample. Publish through the normal collector.
                 ((void (*)(NLGameClientController*, uint32_t))(image + 0x24CF50))(controller, controller->input.frameIndex);
             }
-            applyReplayInput(&controller->input, saved);
+            if (saved)
+                applyReplayInput(&controller->input, saved);
+            else
+                applyMacroInput(&controller->input);
         }
+        if (replayMode == replayRecord)
+            recordReplayTick(replayController->input, avatar);
     }
     beginFrame(renderer);
 }
 
 bool serializeReplayInput(NLCharacterInputFrame* frame, NLStream* data)
 {
-    if (_ReturnAddress() == image + 0x24D1E4)
+    if (_ReturnAddress() == image + 0x24D1E4) {
+        // The guest sends the command before its world step. Start here so
+        // the first macro tick also reaches the server.
+        const bool localGuest = !hosting && replayController && followedAvatar;
+        if (localGuest)
+            updateInputMacro(true);
         if (const NLCharacterInputFrame* saved = replayInput())
             applyReplayInput(frame, saved);
+        else if (localGuest && macroSampleReady)
+            applyMacroInput(frame);
+        sampleLaunchInput(*frame);
+    }
     return serializeInput(frame, data);
 }
 
@@ -675,8 +889,12 @@ bool deserializeReplayInput(NLCharacterInputFrame* frame, NLStream* data)
 {
     const void* caller = _ReturnAddress();
     bool read = deserializeInput(frame, data);
-    if (read && serverReplayInput && (caller == image + 0x52AB4A || caller == image + 0x52ABA7))
-        applyReplayInput(frame, serverReplayInput);
+    if (read && serverReplayInput && (caller == image + 0x52AB4A || caller == image + 0x52ABA7)) {
+        if (serverReplayInput == &macroSample)
+            applyMacroInput(frame);
+        else
+            applyReplayInput(frame, serverReplayInput);
+    }
     return read;
 }
 
@@ -691,7 +909,8 @@ void readReplayServerInput(NLGameServerController* controller, void* buffer)
         before = root->world;
     if (local) {
         updateReplayTick(avatar);
-        serverReplayInput = replayInput();
+        updateInputMacro(true);
+        serverReplayInput = macroSampleReady ? &macroSample : replayInput();
     }
     callStateMethod(serverReadInput, controller, buffer);
     if (local) {

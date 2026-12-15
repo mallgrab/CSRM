@@ -281,7 +281,7 @@ void flushOrderedSceneQueries(void* scene)
             ReleaseSRWLockExclusive(&propOrderLock);
         } else if (scene == *(void**)(physicsImage + clientSceneSlot)) {
             insertClientPropOrder(scene);
-            applyPropMotion();
+            applyPropMotion(scene);
         }
     }
     flushSceneQueries(scene);

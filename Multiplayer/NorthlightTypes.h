@@ -1110,12 +1110,15 @@ struct NLLaunchObject {
     uint32_t playerHandle, carrierHandle, reserved2, reserved3, rigidBodyHandle;
     unsigned char reserved4[100];
     uint32_t propHandle;
+    unsigned char reserved5[20];
+    bool character;
 };
 
 struct NLLaunchAbility {
     NLComponent component;
     unsigned char reserved[296];
     NLVector launchObjects;
+    const NLLaunchObject* primaryObject;
 };
 
 struct NLShieldObject {
@@ -1652,7 +1655,8 @@ static_assert(offsetof(NLDeathmatchRules, spawnTransforms) == 264 && offsetof(NL
 static_assert(offsetof(NLModeState, players) == 96 && offsetof(NLDeathmatchRules, scores) == 280);
 static_assert(offsetof(NLSurvivalRules, showLeaderboard) == 88 && offsetof(NLDamageReport, dead) == 124);
 
-static_assert(offsetof(NLLaunchObject, propHandle) == 464 && offsetof(NLLaunchAbility, launchObjects) == 344);
+static_assert(offsetof(NLLaunchObject, propHandle) == 464 && offsetof(NLLaunchObject, character) == 488);
+static_assert(offsetof(NLLaunchAbility, launchObjects) == 344 && offsetof(NLLaunchAbility, primaryObject) == 368);
 static_assert(offsetof(NLDynamicCollision, renderWorld) == 208 && offsetof(NLDynamicCollision, package) == 512);
 static_assert(offsetof(NLCollisionPackage, bodies) == 272 && offsetof(NLRigidBody, bodyIndex) == 168);
 static_assert(offsetof(NLCollisionPackage, inScene) == 74 && offsetof(NLCollisionPackage, owner) == 80);

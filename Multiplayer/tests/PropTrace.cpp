@@ -341,6 +341,22 @@ void findMaterials(const NLCollisionPackage* package, uint16_t chunk, void* mate
         startWatching("launch-selection", package);
 }
 
+void setLinearVelocity(NLCollisionPackage* package, int bodyIndex, const float* velocity)
+{
+    const void* caller = _ReturnAddress();
+    ((void (*)(NLCollisionPackage*, int, const float*))(physics + 0x088FC0))(package, bodyIndex, velocity);
+    if (bodyIndex == 0 && (caller == exe + 0x0C0291 || caller == exe + 0x0BE752)) {
+        Body body = packageBody(package);
+        if (body.actor) {
+            Line line = begin("launch-velocity", body);
+            returnSite(line, "caller", caller);
+            append(line, "\tvelocity=%.9g,%.9g,%.9g", velocity[0], velocity[1], velocity[2]);
+            state(line, "live", sampleActor(body.actor));
+            write(line);
+        }
+    }
+}
+
 void recorded(Line& line, const NLCollisionPackage* package)
 {
     NLTransform previous, current;
@@ -357,7 +373,14 @@ void observeBody(const char* event, const Body& body, const NLDynamicCollision* 
         state(line, "live", sampleActor(body.actor));
     } else {
         const Byte* clock = (*(const Byte***)(exe + 0xCE0CD8))[0];
-        append(line, "\tfraction=%.9g", *(const float*)(clock + 76));
+        const float fraction = *(const float*)(clock + 76);
+        append(line, "\tfraction=%.9g", fraction);
+        if (body.count == 1) {
+            NLTransform mesh;
+            using MeshPose = NLTransform* (*)(const NLCollisionPackage*, NLTransform*, float);
+            ((MeshPose)(physics + 0x086A90))(body.package, &mesh, fraction);
+            pose(line, "nativeMesh", mesh.position, mesh.rotation);
+        }
     }
     recorded(line, body.package);
     pose(line, fixedStep ? "cachedMesh" : "mesh", view->renderWorld.position, view->renderWorld.rotation);
@@ -477,7 +500,11 @@ void logMotion(const char* event, unsigned role, unsigned frame, const Byte* dat
     const Byte* page = data + length - sizeof(footer) - footer.size - footer.propMotionSize;
     PropMotionHeader header;
     memcpy(&header, page, sizeof(header));
-    if (sizeof(header) + header.topologySize + header.poseCount * sizeof(PropMotionSample) != footer.propMotionSize)
+    if (header.pickupSize && header.pickupSize != sizeof(LaunchPickupHint))
+        return;
+    size_t poseEnd = sizeof(header) + header.topologySize + header.poseCount * sizeof(PropMotionSample);
+    size_t bodySize = poseEnd + header.pickupSize;
+    if (bodySize > footer.propMotionSize || (footer.propMotionSize - bodySize) % sizeof(LaunchNotice))
         return;
     if (header.topologySize >= sizeof(TopologyHeader)) {
         TopologyHeader topology;
@@ -501,6 +528,28 @@ void logMotion(const char* event, unsigned role, unsigned frame, const Byte* dat
         append(line, "\tevent=%s-motion\tworldFrame=%u\tcaptureTick=%u\tlevel=%u\tid=%016llx\tchunk=%u\tbodies=%u\tlayer=%u\tpacketBytes=%zu",
                event, frame, sample.tick, header.level, sample.id, sample.chunk, sample.bodyCount, sample.layer, length);
         pose(line, "sample", sample.pose.position, sample.pose.rotation);
+        write(line);
+    }
+    if (header.pickupSize) {
+        LaunchPickupHint hint;
+        memcpy(&hint, page + poseEnd, sizeof(hint));
+        if (watch(hint.body.id, false) < watchLimit) {
+            Line line{};
+            timeFields(line, role);
+            append(line, "\tevent=%s-pickup-hint\tworldFrame=%u\tcaptureTick=%u\tlevel=%u\tid=%016llx\tchunk=%u",
+                   event, frame, hint.body.tick, header.level, hint.body.id, hint.body.chunk);
+            write(line);
+        }
+    }
+    for (size_t offset = bodySize; offset < footer.propMotionSize; offset += sizeof(LaunchNotice)) {
+        LaunchNotice notice;
+        memcpy(&notice, page + offset, sizeof(notice));
+        if (role == 2 && notice.phase == launchHeld)
+            watch(notice.id, true);
+        Line line{};
+        timeFields(line, role);
+        append(line, "\tevent=%s-launch\tworldFrame=%u\tcaptureTick=%u\tlevel=%u\tid=%016llx\tchunk=%u\tserial=%u\tphase=%u",
+               event, frame, notice.tick, header.level, notice.id, notice.chunk, notice.serial, (unsigned)notice.phase);
         write(line);
     }
 }
@@ -579,6 +628,10 @@ void armLanTrace()
 {
     checkedLan = true;
     lanImage = (Byte*)GetModuleHandleW(L"ControlMultiplayer.dll");
+    // Older builds don't observe Launch's native velocity write themselves.
+    // Install this only after LAN has had a chance to claim the import.
+    Hook velocity = {exe + 0xCDCE50, physics + 0x088FC0, (const void*)setLinearVelocity, 0};
+    patchSlots(&velocity, 1);
     bool sending = false, receiving = false, presentation = false;
     shotBuild = matches(lanImage, 0x6B1E2DF7, 0xE7000);
     if (shotBuild) {

@@ -607,6 +607,85 @@ void revealEncounterCharacters(const NLVector& characters)
     }
 }
 
+static Byte* allocateNearCode(size_t callSite)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    uintptr_t mask = system.dwAllocationGranularity - 1;
+    uintptr_t limit = (uintptr_t)(image + callSite + 5) + INT32_MAX;
+    for (uintptr_t candidate = (uintptr_t)image + 0x12A0000; candidate < limit;) {
+        MEMORY_BASIC_INFORMATION region;
+        if (!VirtualQuery((void*)candidate, &region, sizeof(region)))
+            break;
+        uintptr_t end = (uintptr_t)region.BaseAddress + region.RegionSize;
+        uintptr_t aligned = (candidate + mask) & ~mask;
+        if (region.State == MEM_FREE && aligned < limit && aligned + system.dwPageSize <= end) {
+            Byte* thunk = (Byte*)VirtualAlloc((void*)aligned, system.dwPageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (thunk)
+                return thunk;
+        }
+        candidate = end;
+    }
+    return nullptr;
+}
+
+static bool protectCode(Byte* code, size_t size)
+{
+    DWORD old;
+    if (!VirtualProtect(code, size, PAGE_EXECUTE_READ, &old)) {
+        VirtualFree(code, 0, MEM_RELEASE);
+        return false;
+    }
+    FlushInstructionCache(GetCurrentProcess(), code, size);
+    return true;
+}
+
+static float* launchFallbackTarget(NLLaunchObject* object, float* target)
+{
+    using Fallback = float* (*)(uintptr_t, float*);
+    NLEntity* caster = serverEntity(object->playerHandle);
+    if (caster && caster->globalID == (serverOwner | playerLayer::guestJesse) && serverEntity(object->rigidBodyHandle)) {
+        const auto* selector = (const NLTargetSelector*)componentWithTable(caster, image + 0xD82698);
+        if (selector && validRotation(selector->camera.rotation) && validPosition(selector->camera.position)) {
+            // Use the native camera solve without its immediate retarget pass,
+            // which can re-enter this same fallback for a non-primary caster.
+            using SolveAim = float* (*)(NLLaunchObject*, float*, const NLTransform*, bool);
+            return ((SolveAim)(image + 0x0C3C60))(object, target, &selector->camera, false);
+        }
+    }
+    return ((Fallback)(image + 0x0C3B00))(0, target);
+}
+
+bool installGuestLaunchAim()
+{
+    constexpr size_t call = 0x0C3AA9;
+    constexpr Byte original[] = {0xE8, 0x52, 0, 0, 0};
+    if (memcmp(image + call, original, sizeof(original)) != 0)
+        return false;
+    WritableRegion entry(call, sizeof(original), image, PAGE_EXECUTE_READWRITE);
+    if (!entry.writable)
+        return false;
+    Byte* thunk = allocateNearCode(call);
+    if (!thunk)
+        return false;
+
+    // The stock fallback only uses RDX (the output); RDI holds the Launch object.
+    Byte jump[] = {
+        0x48, 0x8B, 0xCF,                               // mov rcx, rdi
+        0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 // mov rax, address; jmp rax
+    };
+    auto replacement = &launchFallbackTarget;
+    memcpy(jump + 5, &replacement, sizeof(replacement));
+    memcpy(thunk, jump, sizeof(jump));
+    if (!protectCode(thunk, sizeof(jump)))
+        return false;
+
+    int32_t displacement = (int32_t)((intptr_t)thunk - (intptr_t)(image + call + sizeof(original)));
+    memcpy(image + call + 1, &displacement, sizeof(displacement));
+    FlushInstructionCache(GetCurrentProcess(), image + call, sizeof(original));
+    return true;
+}
+
 bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInputFrame*, const NLCharacterInputFrame*))
 {
     constexpr size_t collectInputCopy = 0x24D049;
@@ -623,24 +702,7 @@ bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInp
 
     // The sample is copied before it is published to the guest's gameplay pins.
     // Keep that native CALL and give it a reachable jump to the plugin.
-    SYSTEM_INFO system;
-    GetSystemInfo(&system);
-    uintptr_t mask = system.dwAllocationGranularity - 1;
-    uintptr_t limit = (uintptr_t)(image + collectInputCopy + 5) + INT32_MAX;
-    Byte* thunk = nullptr;
-    for (uintptr_t candidate = (uintptr_t)image + 0x12A0000; candidate < limit;) {
-        MEMORY_BASIC_INFORMATION region;
-        if (!VirtualQuery((void*)candidate, &region, sizeof(region)))
-            break;
-        uintptr_t end = (uintptr_t)region.BaseAddress + region.RegionSize;
-        uintptr_t aligned = (candidate + mask) & ~mask;
-        if (region.State == MEM_FREE && aligned < limit && aligned + system.dwPageSize <= end) {
-            thunk = (Byte*)VirtualAlloc((void*)aligned, system.dwPageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-            if (thunk)
-                break;
-        }
-        candidate = end;
-    }
+    Byte* thunk = allocateNearCode(collectInputCopy);
     if (!thunk)
         return false;
 
@@ -648,12 +710,8 @@ bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInp
     uintptr_t target = (uintptr_t)replacement;
     memcpy(jump + 2, &target, sizeof(target));
     memcpy(thunk, jump, sizeof(jump));
-    DWORD old;
-    if (!VirtualProtect(thunk, system.dwPageSize, PAGE_EXECUTE_READ, &old)) {
-        VirtualFree(thunk, 0, MEM_RELEASE);
+    if (!protectCode(thunk, sizeof(jump)))
         return false;
-    }
-    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof(jump));
 
     int32_t displacement = (int32_t)((intptr_t)thunk - (intptr_t)(image + collectInputCopy + 5));
     memcpy(image + collectInputCopy + 1, &displacement, sizeof(displacement));

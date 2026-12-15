@@ -36,6 +36,7 @@ struct WorldAbilityMotion {
     uint8_t teleport, unlocks, shield, launchStrafe, compelling, hasCompelTarget, hit, dead;
 };
 void receiveAbilities(const WorldAbilityMotion& state);
+bool launchPickupAllowed();
 bool sharedComponent(uint32_t contentType);
 void connect(NLEntity* avatar, NLGameClientController* controller, unsigned char* game, unsigned char* core);
 void detach();

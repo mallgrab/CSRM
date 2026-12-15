@@ -1,4 +1,5 @@
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
 #include "Hacks.h"
 #include <math.h>
 #include <string.h>
@@ -208,8 +209,11 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
 
     int slot = lobby::localSlot();
     if (received && slot >= 0 && slot < playerLimit) {
-        if (!hosting)
+        if (!hosting) {
             receiveReplayReply(frame.replayReply);
+            if (frame.healthEffect[slot] == dead)
+                cancelLaunchPrediction();
+        }
         updateHealthEffect(inGame->hud, frame.healthEffect[slot]);
         showRoundScore(inGame->hud, frame.score);
         applyEnemies(frame);
@@ -228,6 +232,7 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
         followLocalAvatar(avatar, controller);
     } else if (followedAvatar) {
         stopInputReplay();
+        cancelLaunchPrediction();
         followedAvatar = 0;
         predictions::detach();
     }

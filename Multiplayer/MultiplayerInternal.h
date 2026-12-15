@@ -188,7 +188,7 @@ struct FrameFooter {
 };
 
 constexpr uint32_t frameMagic = 0x50525343; // CSRP
-constexpr uint8_t gameplayVersion = 22;
+constexpr uint8_t gameplayVersion = 24;
 
 static_assert(sizeof(EnemyPose) == 64);
 
@@ -444,6 +444,7 @@ void restartPlacedEncounter(NLEntity* entity, NLPreplacedEncounter* encounter, N
 void revealEncounterCharacters(const NLVector& characters);
 void resetCapsule(NLCharacterControllerState* state, NLPhysicsController* body, const NLTransform& pose);
 bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInputFrame*, const NLCharacterInputFrame*));
+bool installGuestLaunchAim();
 void tuneStairSweep(Byte* physics);
 NLManagerMask networkedLayers(NLWorldFacade* facade, const NLManagerMask& enabled);
 

@@ -1,6 +1,8 @@
 #include "MultiplayerInternal.h"
 #include "PropMotion.h"
+#include <intrin.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace lan {
@@ -51,7 +53,7 @@ struct BodyIndex {
     unsigned slots[hashSize];
     unsigned count;
 
-    unsigned findOrAdd(uint64_t id, uint16_t chunk)
+    unsigned findOrAdd(uint64_t id, uint16_t chunk, bool add = true)
     {
         unsigned slot = (unsigned)((id >> 14) + 31u * chunk) & (hashSize - 1);
         while (slots[slot]) {
@@ -60,7 +62,7 @@ struct BodyIndex {
                 return index;
             slot = (slot + 1) & (hashSize - 1);
         }
-        if (count == bodyLimit)
+        if (!add || count == bodyLimit)
             return bodyLimit;
         keys[count] = {id, chunk};
         slots[slot] = count + 1;
@@ -103,6 +105,48 @@ unsigned serverTopologyCount, clientTopologyCount;
 PropPages pages[playerLimit];
 uint32_t serverLevel, serverTick, clientLevel, priorClientLevel, receivedTick, viewTick;
 bool captured, receiving, playing;
+
+constexpr unsigned launchResults = 4, launchResultTicks = 60, launchReleaseTicks = 8;
+constexpr unsigned previewSteps = 2;
+constexpr float pickupLift[] = {0.015f, 0.045f, 0.10f, 0.17f, 0.24f};
+constexpr unsigned pickupPlayoutTicks = 18;
+// Forecast only two fixed steps. Keep their endpoint while the native
+// input queue and buffered prop stream catch up, instead of restoring the hold.
+constexpr ULONGLONG previewTime = 450, pickupPlayoutTime = 900, blendTime = 50;
+constexpr size_t linearVelocitySlot = 0xCDCE50, launchVelocityReturn = 0x0C0291;
+constexpr size_t meshPoseSlot = 0x58C8A8, meshPoseReturn = 0x12028C;
+using MeshPose = NLTransform* (*)(const NLCollisionPackage*, NLTransform*, float);
+using SetVelocity = void (*)(NLCollisionPackage*, int, const float*);
+SetVelocity originalSetVelocity;
+bool launchPrediction, launchTrace;
+std::atomic<uint64_t> previewRenderBody;
+
+LaunchNotice serverHold, serverResults[launchResults], clientHold, clientResults[launchResults];
+LaunchPickupHint serverPickup, clientPickup;
+uint32_t holdSerial, holdClearTick, clientHoldTick, lastInput, usedHold;
+uint32_t pickupHintTick;
+ULONGLONG holdReceived, pickupHintReceived;
+bool releaseWritten, sawInput, launchDown;
+
+struct LaunchShape {
+    int type;
+    float halfExtents[3];
+};
+
+struct LaunchPreview {
+    LaunchNotice hold;
+    float camera[4], eye[3], direction[3], gravity[3];
+    NLVec3 offsets[previewSteps + 1], lastOffset, lastMesh;
+    LaunchShape bounds;
+    NLVec3 centerOffset;
+    float pickupY;
+    unsigned steps;
+    uint32_t input, priorHold;
+    ULONGLONG started, blending;
+    uint8_t pickupTeleport;
+    bool drawn, stopped, receivedPose, pickup, pickupCancelled;
+};
+LaunchPreview preview;
 
 bool later(uint32_t a, uint32_t b)
 {
@@ -230,6 +274,204 @@ uint32_t topologyHash(const NLCollisionPackage* package)
     const NLVector& offsets = package->bodyChunkOffsets;
     const NLVector& chunks = package->chunks;
     return topologyHash(offsets.count, (const uint16_t*)offsets.data, chunks.count, (const uint16_t*)chunks.data);
+}
+
+void traceLaunch(const char* event, const LaunchNotice& notice, uint32_t tick,
+                 uint32_t input = 0, float error = 0)
+{
+    if (!launchTrace)
+        return;
+    LARGE_INTEGER qpc;
+    QueryPerformanceCounter(&qpc);
+    char message[220];
+    sprintf_s(message, "Launch %s serial=%u prop=%016llx chunk=%u tick=%u input=%u qpc=%lld error=%.4f",
+              event, notice.serial, notice.id, notice.chunk, tick, input, qpc.QuadPart, error);
+    logMessage(message);
+}
+
+bool sameBody(const LaunchNotice& a, const LaunchNotice& b)
+{
+    return a.id == b.id && a.archetype == b.archetype && a.topology == b.topology &&
+           a.chunk == b.chunk && a.chunkHash == b.chunkHash;
+}
+
+bool sameBody(const LaunchNotice& a, const PropMotionSample& s)
+{
+    return s.bodyCount == 1 && a.id == s.id && a.archetype == s.archetype &&
+           a.topology == s.topology && a.chunk == s.chunk && a.chunkHash == s.chunkHash;
+}
+
+LaunchNotice launchBody(const NLCollisionPackage* package)
+{
+    LaunchNotice result{};
+    if (package && package->inScene && package->resource && package->owner && package->owner->state &&
+        package->bodies.count == 1 && package->bodyChunkOffsets.count == 1 &&
+        !((bool (*)(const NLCollisionPackage*))(physicsImage + 0x086D40))(package)) {
+        const NLEntity* entity = package->owner->state;
+        const uint64_t id = entity->globalID & ~serverOwner;
+        result.chunkHash = bodyChunks(package, 0, &result.chunk);
+        if (propOrActorID(id) && result.chunk < resourceChunks(package)) {
+            result.id = id;
+            result.archetype = entity->archetypeID;
+            result.topology = topologyHash(package);
+        }
+    }
+    return result;
+}
+
+const NLLaunchAbility* guestLaunchAbility()
+{
+    NLEntity* guest = avatarForSlot(serverOwner, 1);
+    return guest ? (const NLLaunchAbility*)componentWithTable(guest, image + 0xCFE830) : nullptr;
+}
+
+const NLRigidBody* launchRigid(const NLLaunchObject* object)
+{
+    return ((const NLRigidBody* (*)(NLEntity*))(image + 0x097030))(
+        serverEntity(object->rigidBodyHandle));
+}
+
+bool launchStateDiffers(const void* owner, size_t stateID)
+{
+    const void* state = at<const void* (*)(const void*)>(0xCE0810)((const Byte*)owner + 64);
+    return at<bool (*)(const void*, const void*)>(0xCE0CE0)(state, image + stateID);
+}
+
+const NLCollisionPackage* guestHeldPackage(const NLLaunchAbility* ability)
+{
+    if (!ability)
+        return nullptr;
+    const auto* objects = (const NLLaunchObject* const*)ability->launchObjects.data;
+    const NLCollisionPackage* held = nullptr;
+    for (unsigned i = 0; i < ability->launchObjects.count; i++) {
+        const NLLaunchObject* object = objects[i];
+        if (!object->rigidBodyHandle || object->playerHandle != ability->component.owner->instanceHandle ||
+            (launchStateDiffers(object, 0x116D7C8) && launchStateDiffers(object, 0x116D7CC)))
+            continue;
+        if (held)
+            return nullptr;
+        const NLRigidBody* rigid = launchRigid(object);
+        if (!rigid || rigid->bodyIndex != 0 || !rigid->package || rigid->package->bodies.count != 1)
+            return nullptr;
+        if (!dynamicActor(rigid->package, 0))
+            return nullptr;
+        held = rigid->package;
+    }
+    return held;
+}
+
+LaunchPickupHint capturePickupHint(const NLLaunchAbility* ability)
+{
+    if (!ability || launchStateDiffers(ability, 0x116A4C8))
+        return {};
+    const auto* object = ability->primaryObject;
+    if (!object || object->character || !object->rigidBodyHandle)
+        return {};
+    const auto* rigid = launchRigid(object);
+    if (!rigid || rigid->bodyIndex != 0)
+        return {};
+    LaunchPickupHint hint{};
+    hint.body = launchBody(rigid->package);
+    if (!hint.body.id || !dynamicActor(rigid->package, 0) ||
+        registeredProps.findOrAdd(hint.body.id, 0, false) == bodyLimit)
+        return {};
+    // The idle selector already resolved the world object. Keep its camera
+    // so the guest can discard the hint when its aim has moved on.
+    const auto* selector = (const NLTargetSelector*)componentWithTable(ability->component.owner, image + 0xD82698);
+    if (!selector || !validRotation(selector->camera.rotation) || !validPosition(selector->camera.position))
+        return {};
+    const float* q = selector->camera.rotation;
+    hint.cameraRotation[0] = q[3];
+    memcpy(hint.cameraRotation + 1, q, 3 * sizeof(float));
+    memcpy(hint.cameraPosition, selector->camera.position, sizeof(hint.cameraPosition));
+    hint.body.tick = serverTick;
+    return hint;
+}
+
+bool guestLaunched(const NLCollisionPackage* package, int body)
+{
+    const auto* ability = guestLaunchAbility();
+    if (!ability)
+        return false;
+    const auto* objects = (const NLLaunchObject* const*)ability->launchObjects.data;
+    for (unsigned i = 0; i < ability->launchObjects.count; i++) {
+        const NLLaunchObject* object = objects[i];
+        if (!object->rigidBodyHandle || object->playerHandle != ability->component.owner->instanceHandle ||
+            launchStateDiffers(object, 0x116D858))
+            continue;
+        const NLRigidBody* rigid = launchRigid(object);
+        if (rigid && rigid->package == package && rigid->bodyIndex == body)
+            return true;
+    }
+    return false;
+}
+
+void finishLaunch(LaunchPhase phase)
+{
+    LaunchNotice result = serverHold;
+    result.phase = phase;
+    result.tick = serverTick;
+    serverResults[result.serial % launchResults] = result;
+    serverHold.phase = launchCleared;
+    holdClearTick = serverTick;
+    traceLaunch(phase == launchReleased ? "released" : "cancelled", result, serverTick);
+}
+
+void captureLaunch()
+{
+    if (!originalSetVelocity)
+        return;
+    const auto* ability = guestLaunchAbility();
+    const LaunchPickupHint candidate = capturePickupHint(ability);
+    if (candidate.body.id && !sameBody(candidate.body, serverPickup.body))
+        traceLaunch("pickup-candidate", candidate.body, serverTick);
+    serverPickup = candidate;
+    LaunchNotice held = launchBody(guestHeldPackage(ability));
+    if (held.id && registeredProps.findOrAdd(held.id, 0, false) == bodyLimit)
+        held = {};
+    if (releaseWritten) {
+        finishLaunch(launchReleased);
+        releaseWritten = false;
+        // The native state can still be charging when observed in this tick.
+        return;
+    }
+    bool pending = serverHold.serial && serverResults[serverHold.serial % launchResults].serial != serverHold.serial;
+    if (held.id && (!pending || serverHold.phase != launchHeld || !sameBody(held, serverHold))) {
+        if (pending)
+            finishLaunch(launchCancelled);
+        if (++holdSerial == 0)
+            ++holdSerial;
+        held.serial = holdSerial;
+        held.tick = serverTick;
+        held.phase = launchHeld;
+        serverHold = held;
+        traceLaunch("held", held, serverTick);
+    } else if (!held.id && pending) {
+        if (serverHold.phase == launchHeld) {
+            serverHold.phase = launchCleared;
+            holdClearTick = serverTick;
+        } else if (serverTick - holdClearTick >= launchReleaseTicks) {
+            finishLaunch(launchCancelled);
+        }
+    }
+}
+
+void releaseVelocity(NLCollisionPackage* package, int body, const float* velocity)
+{
+    originalSetVelocity(package, body, velocity);
+    if (_ReturnAddress() != image + launchVelocityReturn || body != 0 ||
+        !validPosition(velocity) || velocity[0]*velocity[0] + velocity[1]*velocity[1] + velocity[2]*velocity[2] <= 1e-6f)
+        return;
+    if (!guestLaunched(package, body))
+        return;
+    AcquireSRWLockExclusive(&serverLock);
+    if (serverLevel && serverHold.serial && !releaseWritten &&
+        serverResults[serverHold.serial % launchResults].serial != serverHold.serial &&
+        sameBody(serverHold, launchBody(package))) {
+        releaseWritten = true;
+        traceLaunch("native-velocity", serverHold, serverTick);
+    }
+    ReleaseSRWLockExclusive(&serverLock);
 }
 
 void captureTopology(unsigned prop, const NLEntity* entity, const NLCollisionPackage* package, uint32_t layout)
@@ -576,6 +818,428 @@ void playBody(const ClientBody& state)
     }
 }
 
+struct LaunchIgnore {
+    const void* const* vtable;
+    const NLCollisionPackage* package;
+    const NLEntity* avatar;
+    bool lifting;
+};
+
+struct LaunchQueryContact {
+    const void* const* owners[2];
+    NLVec3 point;
+    float fraction;
+    NLVec3 normal;
+    uint32_t reserved;
+    const NLCollisionPackage* package;
+};
+static_assert(offsetof(LaunchQueryContact, package) == 0x30);
+
+bool ignoreLaunchEntity(const LaunchIgnore* ignore, const LaunchQueryContact* hit)
+{
+    // The query callback also supplies the hit actor's CollisionPackage.
+    if (hit->package == ignore->package)
+        return true;
+    // Let an upward lift leave its support. Use the penetration normal,
+    // not PhysX's default opposite-ray normal for initial overlaps.
+    if (ignore->lifting && hit->fraction <= 0 && hit->normal.y > 0.9f)
+        return true;
+    for (const auto* object : hit->owners) {
+        if (object && (object[1] == ignore->package->owner->state || object[1] == ignore->avatar))
+            return true;
+    }
+    return false;
+}
+
+bool launchSweep(void* scene, const NLCollisionPackage* package, NLEntity* avatar, const LaunchShape& shape,
+                 const NLVec3& first, const NLVec3& last, NLPhysicsQueryHit& hit, bool lifting = false)
+{
+    const auto* stock = (const void* const*)(physicsImage + 0x139B18);
+    const void* methods[] = {stock[0], stock[1], (const void*)ignoreLaunchEntity};
+    LaunchIgnore ignore{methods, package, avatar, lifting};
+    struct QueryFilter {
+        int layer, group;
+        uint8_t flags[8];
+        const void* ignore;
+    };
+    const int group = at<int (*)(NLEntity*)>(0xCDC430)(avatar);
+    const QueryFilter filter{44, group, {1}, &ignore}; // native Launch's collision filter
+    constexpr float identity[] = {1, 0, 0, 0};
+    using Sweep = bool (*)(void*, const LaunchShape*, const NLVec3*, const float*, const NLVec3*,
+                           const QueryFilter*, NLPhysicsQueryHit*, bool, bool);
+    return ((Sweep)(physicsImage + 0x052150))(scene, &shape, &first, identity, &last, &filter, &hit, lifting, false);
+}
+
+bool previewBlocked(void* scene, const NLCollisionPackage* package, NLEntity* avatar,
+                    const NLVec3& first, const NLVec3& last)
+{
+    const auto& d = preview.centerOffset;
+    const NLVec3 from{first.x + d.x, first.y + d.y, first.z + d.z};
+    const NLVec3 to{last.x + d.x, last.y + d.y, last.z + d.z};
+    NLPhysicsQueryHit hit{};
+    if (!launchSweep(scene, package, avatar, preview.bounds, from, to, hit, preview.pickup))
+        return false;
+    if (launchTrace) {
+        char message[256];
+        using Lookup = const NLEntity* (*)(void*, uint32_t);
+        const auto* contact = at<Lookup>(0xCE0CA0)(at<void**>(0xCE0CB8)[0], hit.entityHandle);
+        const auto* half = preview.bounds.halfExtents;
+        sprintf_s(message, "Launch contact serial=%u held=%08x entity=%08x body=%08x id=%016llx fraction=%.4f "
+                  "origin=%.3f,%.3f,%.3f half=%.3f,%.3f,%.3f point=%.3f,%.3f,%.3f",
+                  preview.hold.serial, package->owner->state->instanceHandle, hit.entityHandle, hit.bodyHandle,
+                  contact ? contact->globalID : 0, hit.fraction, from.x, from.y, from.z,
+                  half[0], half[1], half[2], hit.contactPosition.x, hit.contactPosition.y, hit.contactPosition.z);
+        logMessage(message);
+    }
+    return true;
+}
+
+bool updatePreviewBounds(const NLCollisionPackage* package, const NLTransform& body)
+{
+    void* actor = dynamicActor(package, 0);
+    if (!actor)
+        return false;
+    float bounds[2][3];
+    ((void (*)(void*, void*, float))actorMethods(actor)[9])(actor, bounds, 1.01f);
+    const NLPxPose live = actorPose(actor);
+    float radiusSq = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        float extent = fmaxf(fabsf(bounds[0][i] - live.position[i]), fabsf(bounds[1][i] - live.position[i]));
+        radiusSq += extent * extent;
+    }
+    if (!(radiusSq > 0 && radiusSq < 6.25f))
+        return false;
+    // Expand the actor's current box to cover the displayed rotation.
+    float cosine = rotationDot(live.rotation, body.rotation);
+    float margin = 2 * sqrtf(radiusSq * fmaxf(0, 1 - cosine*cosine));
+    preview.bounds.type = 3; // PxBoxGeometry
+    for (unsigned i = 0; i < 3; i++)
+        preview.bounds.halfExtents[i] = 0.5f * (bounds[1][i] - bounds[0][i]) + margin;
+    preview.centerOffset = {
+        0.5f * (bounds[0][0] + bounds[1][0]) - live.position[0],
+        0.5f * (bounds[0][1] + bounds[1][1]) - live.position[1],
+        0.5f * (bounds[0][2] + bounds[1][2]) - live.position[2],
+    };
+    return true;
+}
+
+bool seedFlight(void* scene, const NLCollisionPackage* package, NLEntity* avatar, const float* origin)
+{
+    const float* q = preview.camera; // sampled input is wxyz
+    const NLVec3 forward{2 * (q[1]*q[3] + q[0]*q[2]), 2 * (q[2]*q[3] - q[0]*q[1]),
+                         1 - 2 * (q[1]*q[1] + q[2]*q[2])};
+    const NLVec3 eye{preview.eye[0], preview.eye[1], preview.eye[2]};
+    NLVec3 target{eye.x + 40*forward.x, eye.y + 40*forward.y, eye.z + 40*forward.z};
+    NLPhysicsQueryHit hit{};
+    constexpr LaunchShape aimRay{0, {0.001f, 0, 0}}; // PxSphereGeometry
+    if (launchSweep(scene, package, avatar, aimRay, eye, target, hit))
+        target = hit.position;
+    float direction[] = {target.x - origin[0], target.y - origin[1], target.z - origin[2]};
+    float length = sqrtf(distanceSquared(&target.x, origin));
+    if (!(length > 0.1f && length < 60) ||
+        direction[0]*forward.x + direction[1]*forward.y + direction[2]*forward.z < 0.25f*length)
+        return false;
+    for (unsigned i = 0; i < 3; i++)
+        preview.direction[i] = direction[i] / length;
+    ((void (*)(void*, float*))(physicsImage + 0x02F20))(scene, preview.gravity);
+    return true;
+}
+
+void clearPreview(const char* reason)
+{
+    if (reason)
+        traceLaunch(reason, preview.hold, viewTick, preview.input);
+    preview = {};
+    previewRenderBody = 0;
+}
+
+NLVec3 blendOffset(const float* mesh, ULONGLONG elapsed)
+{
+    const auto& offset = preview.lastOffset;
+    const auto& anchor = preview.lastMesh;
+    const float lengthSq = offset.x*offset.x + offset.y*offset.y + offset.z*offset.z;
+    if (lengthSq < 1e-8f)
+        return {};
+    const float remaining = ((anchor.x - mesh[0])*offset.x + (anchor.y - mesh[1])*offset.y +
+                             (anchor.z - mesh[2])*offset.z) / lengthSq;
+    const float fade = fmaxf(0, 1 - (float)elapsed / blendTime);
+    const float scale = fminf(fade, fmaxf(0, remaining));
+    return {scale * offset.x, scale * offset.y, scale * offset.z};
+}
+
+float pickupOffset(float y, float fraction)
+{
+    const float from = preview.offsets[0].y;
+    const float to = preview.offsets[1].y;
+    const float lift = from + (to - from) * fraction;
+    return fminf(lift, fmaxf(0, preview.pickupY + lift - y));
+}
+
+bool offsetBlocked(void* scene, const NLCollisionPackage* package, NLEntity* avatar, ULONGLONG now)
+{
+    // Test the extra displacement at both ends of native interpolation.
+    for (unsigned end = 0; end < 2; end++) {
+        NLTransform mesh, body;
+        ((MeshPose)(physicsImage + 0x086A90))(package, &mesh, (float)end);
+        const NLVec3 offset = preview.blending ? blendOffset(mesh.position, now - preview.blending) :
+                              NLVec3{0, pickupOffset(mesh.position[1], (float)end), 0};
+        if (offset.x == 0 && offset.y == 0 && offset.z == 0)
+            continue;
+        ((NLTransform* (*)(const NLCollisionPackage*, NLTransform*, int, float))(physicsImage + 0x087B00))(
+            package, &body, 0, (float)end);
+        const NLVec3 from{body.position[0], body.position[1], body.position[2]};
+        const NLVec3 to{from.x + offset.x, from.y + offset.y, from.z + offset.z};
+        if (!updatePreviewBounds(package, body) || previewBlocked(scene, package, avatar, from, to))
+            return true;
+    }
+    return false;
+}
+
+bool advanceBlend(void* scene, const NLCollisionPackage* package, NLEntity* avatar, ULONGLONG now)
+{
+    if (!preview.blending)
+        return false;
+    if (now - preview.blending >= blendTime)
+        clearPreview(nullptr);
+    else if (offsetBlocked(scene, package, avatar, now))
+        clearPreview("blend-blocked");
+    return true;
+}
+
+bool newPickupHold()
+{
+    return later(clientHold.serial, preview.priorHold) &&
+           (preview.hold.serial || later(clientHold.tick, preview.hold.tick));
+}
+
+ULONGLONG previewDeadline()
+{
+    return preview.started + (preview.pickup && preview.hold.serial ? pickupPlayoutTime : previewTime);
+}
+
+void advancePickup(void* scene, const NLCollisionPackage* package, NLEntity* avatar, ULONGLONG now)
+{
+    const auto* root = entityTransform(avatar);
+    if (!root || (preview.steps && root->teleportSequence != preview.pickupTeleport)) {
+        clearPreview("pickup-invalidated");
+        return;
+    }
+    if (advanceBlend(scene, package, avatar, now))
+        return;
+
+    const bool latePlayout = preview.hold.serial && !later(preview.hold.tick, viewTick) &&
+                             viewTick - preview.hold.tick >= pickupPlayoutTicks;
+    const char* ended = now >= previewDeadline() || latePlayout ? "pickup-timeout" : nullptr;
+    if (!ended && newPickupHold()) {
+        if (clientHold.phase != launchHeld || !sameBody(preview.hold, clientHold) ||
+            (preview.hold.serial && preview.hold.serial != clientHold.serial)) {
+            ended = "pickup-rejected";
+        } else if (!preview.hold.serial) {
+            preview.hold = clientHold;
+            // Confirmation may arrive before the first held pose is played.
+            preview.started = now;
+            traceLaunch("pickup-confirmed", preview.hold, viewTick, preview.input);
+        }
+    }
+    if (!ended && (!launchDown || preview.pickupCancelled))
+        ended = "pickup-input-ended";
+    if (ended) {
+        traceLaunch(ended, preview.hold, viewTick, preview.input);
+        preview.blending = min(previewDeadline(), now);
+        if (!preview.drawn || offsetBlocked(scene, package, avatar, now))
+            clearPreview(nullptr);
+        return;
+    }
+
+    auto meshPose = (MeshPose)(physicsImage + 0x086A90);
+    NLTransform mesh;
+    if (!preview.steps) {
+        meshPose(package, &mesh, 1);
+        preview.pickupY = mesh.position[1];
+        preview.pickupTeleport = root->teleportSequence;
+    }
+    preview.offsets[0] = preview.offsets[1];
+    if (preview.steps < _countof(pickupLift))
+        preview.offsets[1].y = pickupLift[preview.steps++];
+    if (preview.hold.serial && !later(preview.hold.tick, viewTick)) {
+        meshPose(package, &mesh, 0);
+        if (mesh.position[1] >= preview.pickupY + preview.offsets[1].y - 0.001f) {
+            clearPreview("pickup-handoff");
+            return;
+        }
+    }
+    if (offsetBlocked(scene, package, avatar, now))
+        clearPreview("pickup-blocked");
+}
+
+void advanceLaunch(void* scene, NLDynamicCollision* collision)
+{
+    const LaunchNotice& hold = preview.hold;
+    NLEntity* avatar = followedAvatar == (clientOwner | playerLayer::guestJesse) ? entityForID(followedAvatar) : nullptr;
+    auto* health = avatar ? (const NLGameHealth*)componentWithTable(avatar, image + 0xD53110) : nullptr;
+    const auto* package = livePackage(collision);
+    if (!avatar || (health && health->dead) || !sameBody(hold, launchBody(package))) {
+        clearPreview("invalidated");
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (preview.pickup) {
+        advancePickup(scene, package, avatar, now);
+        return;
+    }
+    if (clientHold.phase == launchHeld && later(clientHold.serial, hold.serial)) {
+        clearPreview("hold-replaced");
+        return;
+    }
+    const LaunchNotice& result = clientResults[hold.serial % launchResults];
+    if (result.serial == hold.serial && (result.phase == launchCancelled || !sameBody(hold, result))) {
+        clearPreview("rejected");
+        return;
+    }
+
+    if (advanceBlend(scene, package, avatar, now))
+        return;
+    if (now - preview.started >= previewTime) {
+        clearPreview("timeout");
+        return;
+    }
+    NLTransform body;
+    ((NLTransform* (*)(const NLCollisionPackage*, NLTransform*, int, float))(physicsImage + 0x087B00))(
+        package, &body, 0, 1.0f);
+    const NLVec3 first{body.position[0], body.position[1], body.position[2]};
+    if (!validPosition(body.position) || !validRotation(body.rotation) || !updatePreviewBounds(package, body)) {
+        clearPreview("unsupported-bounds");
+        return;
+    }
+    const unsigned index = clientIndex.findOrAdd(hold.id, hold.chunk, false);
+    if (result.serial == hold.serial && result.phase == launchReleased && index != bodyLimit) {
+        const ClientBody& state = clientBodies[index];
+        for (unsigned i = 1; i <= state.count; i++) {
+            const auto& sample = state.history[(state.next + historySize - i) % historySize];
+            if (later(sample.tick, viewTick))
+                continue;
+            if (sameBody(hold, sample) && !later(result.tick, sample.tick)) {
+                unsigned step = sample.tick - result.tick + 1;
+                if (step < preview.steps)
+                    break;
+                if (step > preview.steps) {
+                    clearPreview("authority-ahead");
+                    return;
+                }
+                // Compare the release displacement at the same age, without
+                // counting the preview's input-to-host delay as flight.
+                const PropMotionSample* before = nullptr;
+                for (unsigned j = i + 1; j <= state.count; j++) {
+                    const auto& prior = state.history[(state.next + historySize - j) % historySize];
+                    if (prior.tick == result.tick - 1 && sameBody(hold, prior))
+                        before = &prior;
+                }
+                const auto& offset = preview.offsets[step];
+                float error = 0;
+                if (before) {
+                    const auto& start = preview.offsets[0];
+                    const float matched[] = {before->pose.position[0] + offset.x - start.x,
+                                             before->pose.position[1] + offset.y - start.y,
+                                             before->pose.position[2] + offset.z - start.z};
+                    error = sqrtf(distanceSquared(matched, sample.pose.position));
+                }
+                traceLaunch(before ? "handoff" : "handoff-no-reference", result, sample.tick, preview.input, error);
+                if (preview.drawn && error < 0.5f) {
+                    preview.blending = now;
+                    if (offsetBlocked(scene, package, avatar, now))
+                        clearPreview("blend-blocked");
+                } else {
+                    clearPreview(nullptr);
+                }
+                return;
+            }
+            break;
+        }
+    }
+
+    if (preview.steps == previewSteps)
+        preview.stopped = true;
+    if (!preview.steps && !seedFlight(scene, package, avatar, body.position)) {
+        clearPreview("no-clear-seed");
+        return;
+    }
+    // Measured at 30 Hz: the first two native post-step speeds are about
+    // 1.15 and 7 units/s. Leave the steep part of the ramp to authority.
+    constexpr float speed[] = {1.15f, 7.0f};
+    constexpr float dt = 1.0f / 30.0f;
+    NLVec3 offset = preview.offsets[preview.steps];
+    if (!preview.stopped) {
+        const float ramp = dt * speed[preview.steps];
+        const float gravity = dt * dt * (0.5f + preview.steps);
+        offset.x += ramp * preview.direction[0] + gravity * preview.gravity[0];
+        offset.y += ramp * preview.direction[1] + gravity * preview.gravity[1];
+        offset.z += ramp * preview.direction[2] + gravity * preview.gravity[2];
+    }
+    const NLVec3 next{first.x + offset.x, first.y + offset.y, first.z + offset.z};
+    if (previewBlocked(scene, package, avatar, first, next)) {
+        clearPreview("blocked");
+        return;
+    }
+    if (!preview.stopped)
+        preview.offsets[++preview.steps] = offset;
+}
+
+NLTransform* renderLaunch(const NLCollisionPackage* package, NLTransform* mesh, float fraction)
+{
+    auto native = (MeshPose)(physicsImage + 0x086A90);
+    NLTransform* result = native(package, mesh, fraction);
+    if (_ReturnAddress() != coreImage + meshPoseReturn ||
+        followedAvatar != (clientOwner | playerLayer::guestJesse) || !package->owner || !package->owner->state)
+        return result;
+    const uint64_t id = package->owner->state->globalID;
+    if (id != previewRenderBody.load(std::memory_order_relaxed))
+        return result;
+    AcquireSRWLockExclusive(&clientLock);
+    if (preview.hold.id && id == (clientOwner | preview.hold.id) && sameBody(preview.hold, launchBody(package))) {
+        const ULONGLONG now = GetTickCount64(), deadline = previewDeadline();
+        NLVec3 offset{};
+        if (preview.blending) {
+            offset = blendOffset(result->position, now - preview.blending);
+        } else if (preview.pickup && now >= deadline) {
+            offset = blendOffset(result->position, now - deadline);
+        } else if (preview.steps && now < deadline) {
+            const float alpha = preview.stopped ? 1.0f : fminf(1, fmaxf(0, fraction));
+            if (preview.pickup) {
+                offset.y = pickupOffset(result->position[1], alpha);
+            } else {
+                const NLVec3& first = preview.offsets[preview.steps - 1];
+                const NLVec3& next = preview.offsets[preview.steps];
+                offset = {first.x + alpha * (next.x - first.x), first.y + alpha * (next.y - first.y),
+                          first.z + alpha * (next.z - first.z)};
+            }
+            preview.lastOffset = offset;
+            preview.lastMesh = {result->position[0] + offset.x, result->position[1] + offset.y,
+                                result->position[2] + offset.z};
+            if (!preview.drawn && (offset.x != 0 || offset.y != 0 || offset.z != 0)) {
+                traceLaunch(preview.pickup ? "pickup-visible" : "visible", preview.hold, viewTick, preview.input);
+                preview.drawn = true;
+            }
+        }
+        result->position[0] += offset.x;
+        result->position[1] += offset.y;
+        result->position[2] += offset.z;
+    }
+    ReleaseSRWLockExclusive(&clientLock);
+    return result;
+}
+
+void resetLaunchView()
+{
+    clientHold = {};
+    clientPickup = {};
+    memset(clientResults, 0, sizeof(clientResults));
+    clientHoldTick = pickupHintTick = lastInput = usedHold = 0;
+    holdReceived = pickupHintReceived = 0;
+    sawInput = launchDown = false;
+    preview = {};
+    previewRenderBody = 0;
+}
+
 }
 
 void beginServerPropMotion(uint32_t level)
@@ -590,6 +1254,10 @@ void beginServerPropMotion(uint32_t level)
     memset(pages, 0, sizeof(pages));
     serverLevel = level;
     captured = false;
+    serverHold = {};
+    serverPickup = {};
+    memset(serverResults, 0, sizeof(serverResults));
+    releaseWritten = false;
     ReleaseSRWLockExclusive(&serverLock);
 }
 
@@ -603,6 +1271,7 @@ void beginClientPropMotion()
     clientTopologyCount = 0;
     receiving = true;
     playing = false;
+    resetLaunchView();
     ReleaseSRWLockExclusive(&clientLock);
 }
 
@@ -614,6 +1283,7 @@ void clearPropMotion()
     clientTopologyCount = 0;
     clientLevel = priorClientLevel = 0;
     receiving = playing = false;
+    resetLaunchView();
     ReleaseSRWLockExclusive(&clientLock);
 }
 
@@ -631,6 +1301,7 @@ void capturePropMotion()
     if (serverLevel) {
         const Byte* time = at<const Byte**>(clientTimeSlot)[1];
         serverTick = *(const uint32_t*)(time + 48);
+        captureLaunch();
         const NLTransformComponent* players[playerLimit]{};
         for (int slot = 0; slot < playerLimit; slot++)
             if (NLEntity* avatar = avatarForSlot(serverOwner, slot))
@@ -662,28 +1333,73 @@ uint32_t writePropMotion(unsigned peer, Byte* data, size_t capacity)
     AcquireSRWLockExclusive(&serverLock);
     uint32_t size = 0;
     if (captured) {
-        PropMotionHeader header{serverLevel, serverTick, 0, 0};
+        PropMotionHeader header{serverLevel, serverTick, 0, 0, 0};
         Byte* output = data + sizeof(header);
         capacity -= sizeof(header);
+        LaunchNotice notices[launchResults + 1];
+        unsigned noticeCount = 0;
+        const LaunchNotice* recentRelease = nullptr;
+        const bool sendHold = serverHold.phase == launchHeld || serverTick - holdClearTick < launchResultTicks;
+        if (peer == 1 && serverHold.serial && sendHold && capacity >= sizeof(LaunchNotice) + sizeof(PropMotionSample)) {
+            notices[noticeCount++] = serverHold;
+            capacity -= sizeof(LaunchNotice);
+            for (unsigned i = 0; i < launchResults && capacity >= sizeof(LaunchNotice) + sizeof(PropMotionSample); i++) {
+                const auto& result = serverResults[(holdSerial - i) % launchResults];
+                if (!result.serial || serverTick - result.tick >= launchResultTicks)
+                    continue;
+                notices[noticeCount++] = result;
+                capacity -= sizeof(LaunchNotice);
+                if (!recentRelease && result.phase == launchReleased && serverTick - result.tick < historySize)
+                    recentRelease = &result;
+            }
+        }
+        if (peer == 1 && serverPickup.body.id && capacity >= sizeof(LaunchPickupHint) + sizeof(PropMotionSample)) {
+            header.pickupSize = sizeof(LaunchPickupHint);
+            capacity -= header.pickupSize;
+        }
+        const LaunchNotice* priorityPose = recentRelease;
+        if (!priorityPose && noticeCount && serverHold.phase == launchHeld && serverTick - serverHold.tick < historySize)
+            priorityPose = &serverHold;
         PropPages& page = pages[peer];
-        header.topologySize = (uint16_t)writeTopology(output, capacity, page.recentTopology, true);
+        const size_t topologyRoom = priorityPose ? capacity - sizeof(PropMotionSample) : capacity;
+        header.topologySize = (uint16_t)writeTopology(output, topologyRoom, page.recentTopology, true);
         if (!header.topologySize && serverTick - page.lastOldTopology >= historySize) {
-            header.topologySize = (uint16_t)writeTopology(output, capacity, page.oldTopology, false);
+            header.topologySize = (uint16_t)writeTopology(output, topologyRoom, page.oldTopology, false);
             if (header.topologySize)
                 page.lastOldTopology = serverTick;
         }
         output += header.topologySize;
         capacity -= header.topologySize;
         unsigned budget = (unsigned)min(capacity / sizeof(PropMotionSample), propMotionPage);
+        unsigned count = 0;
+        if (priorityPose && budget) {
+            unsigned index = serverIndex.findOrAdd(priorityPose->id, priorityPose->chunk, false);
+            if (index != bodyLimit) {
+                const auto& state = serverBodies[index];
+                if (state.seen == serverTick && sameBody(*priorityPose, state.sample) &&
+                    !later(priorityPose->tick, state.sample.tick)) {
+                    memcpy(output, &state.sample, sizeof(state.sample));
+                    count++;
+                }
+            }
+        }
         unsigned reserve = min(budget / 4, 4u);
-        unsigned count = writePage(output, budget - reserve, page.fast, fast);
+        count += writePage(output + count * sizeof(PropMotionSample), budget - reserve - count, page.fast, fast);
         unsigned remaining = budget - count;
         count += writePage(output + count * sizeof(PropMotionSample), remaining - (remaining >= 3 ? 1 : 0), page.moving, moving);
         count += writePage(output + count * sizeof(PropMotionSample), min(budget - count, 3u), page.settled, settled);
         count += writePage(output + count * sizeof(PropMotionSample), min(budget - count, 1u), page.baseline, baseline);
         header.poseCount = (uint16_t)count;
-        memcpy(data, &header, sizeof(header));
         size = (uint32_t)(sizeof(header) + header.topologySize + count * sizeof(PropMotionSample));
+        if (header.pickupSize) {
+            memcpy(data + size, &serverPickup, sizeof(serverPickup));
+            size += header.pickupSize;
+        }
+        if (noticeCount) {
+            memcpy(data + size, notices, noticeCount * sizeof(LaunchNotice));
+            size += noticeCount * sizeof(LaunchNotice);
+        }
+        memcpy(data, &header, sizeof(header));
     }
     ReleaseSRWLockExclusive(&serverLock);
     return size;
@@ -695,8 +1411,12 @@ void readPropMotion(const Byte* data, uint32_t size)
         return;
     PropMotionHeader header;
     memcpy(&header, data, sizeof(header));
-    if (!header.level || header.poseCount > propMotionPage ||
-        size != sizeof(header) + header.topologySize + header.poseCount * sizeof(PropMotionSample))
+    if (header.pickupSize && header.pickupSize != sizeof(LaunchPickupHint))
+        return;
+    size_t poseEnd = sizeof(header) + header.topologySize + header.poseCount * sizeof(PropMotionSample);
+    size_t bodySize = poseEnd + header.pickupSize;
+    if (!header.level || header.poseCount > propMotionPage || size < bodySize ||
+        (size - bodySize) % sizeof(LaunchNotice) || (size - bodySize) / sizeof(LaunchNotice) > launchResults + 1)
         return;
 
     AcquireSRWLockExclusive(&clientLock);
@@ -709,6 +1429,42 @@ void readPropMotion(const Byte* data, uint32_t size)
             receivedTick = header.tick;
         if (header.topologySize)
             readTopology(data + sizeof(header), header.topologySize, header.tick);
+        if (!hosting && header.tick == receivedTick && (pickupHintTick != header.tick || !pickupHintReceived)) {
+            clientPickup = {};
+            pickupHintTick = header.tick;
+            pickupHintReceived = GetTickCount64();
+            if (header.pickupSize) {
+                LaunchPickupHint hint;
+                memcpy(&hint, data + poseEnd, sizeof(hint));
+                if (propOrActorID(hint.body.id) && hint.body.chunk != UINT16_MAX && hint.body.tick == header.tick &&
+                    validPosition(hint.cameraPosition) && validRotation(hint.cameraRotation))
+                    clientPickup = hint;
+            }
+        }
+        if (!hosting && bodySize < size) {
+            for (size_t offset = bodySize; offset < size; offset += sizeof(LaunchNotice)) {
+                LaunchNotice notice;
+                memcpy(&notice, data + offset, sizeof(notice));
+                if (!notice.serial || !propOrActorID(notice.id) || notice.chunk == UINT16_MAX ||
+                    later(notice.tick, header.tick))
+                    continue;
+                if (offset == bodySize && notice.phase <= launchHeld &&
+                    (!clientHold.serial || later(header.tick, clientHoldTick))) {
+                    if (notice.phase == launchHeld && notice.serial != clientHold.serial)
+                        traceLaunch("confirmed", notice, header.tick);
+                    clientHold = notice;
+                    clientHoldTick = header.tick;
+                    holdReceived = GetTickCount64();
+                } else if (offset != bodySize && (notice.phase == launchReleased || notice.phase == launchCancelled)) {
+                    auto& result = clientResults[notice.serial % launchResults];
+                    if (!result.serial || later(notice.serial, result.serial)) {
+                        result = notice;
+                        if (!preview.pickup && notice.serial == preview.hold.serial)
+                            traceLaunch("result-received", notice, notice.tick, preview.input);
+                    }
+                }
+            }
+        }
         const Byte* poses = data + sizeof(header) + header.topologySize;
         for (unsigned i = 0; i < header.poseCount; i++) {
             PropMotionSample sample;
@@ -717,6 +1473,14 @@ void readPropMotion(const Byte* data, uint32_t size)
                 later(sample.tick, header.tick) || sample.layer >= 32 ||
                 !validPosition(sample.pose.position) || !validRotation(sample.pose.rotation))
                 continue;
+            if (!preview.pickup && preview.hold.serial && !preview.receivedPose && sameBody(preview.hold, sample)) {
+                const auto& result = clientResults[preview.hold.serial % launchResults];
+                if (result.serial == preview.hold.serial && result.phase == launchReleased &&
+                    !later(result.tick, sample.tick)) {
+                    preview.receivedPose = true;
+                    traceLaunch("release-pose-received", result, sample.tick, preview.input);
+                }
+            }
             unsigned existing = clientIndex.count;
             unsigned index = clientIndex.findOrAdd(sample.id, sample.chunk);
             if (index == bodyLimit)
@@ -743,7 +1507,7 @@ void readPropMotion(const Byte* data, uint32_t size)
     ReleaseSRWLockExclusive(&clientLock);
 }
 
-void applyPropMotion()
+void applyPropMotion(void* scene)
 {
     AcquireSRWLockExclusive(&clientLock);
     if (clientLevel) {
@@ -757,8 +1521,113 @@ void applyPropMotion()
             applyTopology(clientTopologies[i]);
         for (unsigned i = 0; i < clientIndex.count; i++)
             playBody(clientBodies[i]);
+        if (preview.hold.id) {
+            auto* collision = propCollision(entityForID(preview.hold.id | clientOwner));
+            advanceLaunch(scene, collision);
+            // A held prop can stop receiving variable updates when its
+            // authority pose is stationary. Also schedule the final restore.
+            if (collision)
+                callCoreMethod(0x11E790, collision);
+        }
     }
     ReleaseSRWLockExclusive(&clientLock);
+}
+
+void sampleLaunchInput(const NLCharacterInputFrame& input)
+{
+    if (hosting || !launchPrediction)
+        return;
+    AcquireSRWLockExclusive(&clientLock);
+    if (!sawInput || later(input.inputIndex, lastInput)) {
+        const ULONGLONG now = GetTickCount64();
+        const bool aimed = clientLevel && followedAvatar == (clientOwner | playerLayer::guestJesse) &&
+                           validRotation(input.cameraRotation) && validPosition(input.cameraPosition);
+        const bool pressed = !launchDown && input.ability2 && !input.dropLaunch && !input.secondaryLaunch;
+        const bool released = launchDown && !input.ability2 && !input.dropLaunch && !input.secondaryLaunch;
+        if (preview.pickup && (input.dropLaunch || input.secondaryLaunch))
+            preview.pickupCancelled = true;
+        if (pressed) {
+            if (aimed && !preview.hold.id && clientPickup.body.id && now - pickupHintReceived < 200 &&
+                clientHold.phase != launchHeld && predictions::launchPickupAllowed() &&
+                fabsf(rotationDot(input.cameraRotation, clientPickup.cameraRotation)) > 0.995f &&
+                distanceSquared(input.cameraPosition, clientPickup.cameraPosition) < 1.0f) {
+                preview = {};
+                preview.pickup = true;
+                preview.hold = clientPickup.body;
+                preview.priorHold = clientHold.serial;
+                preview.input = input.inputIndex;
+                preview.started = now;
+                previewRenderBody = clientOwner | preview.hold.id;
+                traceLaunch("pickup-input", preview.hold, viewTick, preview.input);
+            } else {
+                traceLaunch("pickup-unpredicted", clientPickup.body, viewTick, input.inputIndex);
+            }
+        }
+        const bool matchingPickup = preview.pickup && newPickupHold() && sameBody(preview.hold, clientHold) &&
+                                    (!preview.hold.serial || preview.hold.serial == clientHold.serial);
+        if (released && aimed && (!preview.hold.id || matchingPickup) && clientHold.phase == launchHeld &&
+            now - holdReceived < 250 && (!usedHold || later(clientHold.serial, usedHold))) {
+            usedHold = clientHold.serial;
+            const NLVec3 carry = matchingPickup && !preview.blending && now < previewDeadline() ?
+                                 preview.lastOffset : NLVec3{};
+            preview = {};
+            preview.hold = clientHold;
+            preview.offsets[0] = carry;
+            preview.input = input.inputIndex;
+            preview.started = now;
+            previewRenderBody = clientOwner | preview.hold.id;
+            memcpy(preview.camera, input.cameraRotation, sizeof(preview.camera));
+            memcpy(preview.eye, input.cameraPosition, sizeof(preview.eye));
+            traceLaunch("input-release", preview.hold, viewTick, preview.input);
+        } else if (released) {
+            traceLaunch("release-unpredicted", clientHold, viewTick, input.inputIndex);
+        }
+        sawInput = true;
+        launchDown = input.ability2;
+        lastInput = input.inputIndex;
+    }
+    ReleaseSRWLockExclusive(&clientLock);
+}
+
+void cancelLaunchPrediction()
+{
+    if (!launchPrediction)
+        return;
+    AcquireSRWLockExclusive(&clientLock);
+    if (preview.hold.id) {
+        if (auto* collision = propCollision(entityForID(preview.hold.id | clientOwner)))
+            callCoreMethod(0x11E790, collision);
+        clearPreview("avatar-inactive");
+    }
+    clientPickup = {};
+    if (clientHold.serial)
+        usedHold = clientHold.serial;
+    ReleaseSRWLockExclusive(&clientLock);
+}
+
+bool installLaunchPrediction()
+{
+    launchTrace = GetEnvironmentVariableW(L"CSRM_PROP_TRACE", nullptr, 0) != 0;
+    if (hosting) {
+        auto* slot = (SetVelocity*)(image + linearVelocitySlot);
+        if (*slot != (SetVelocity)(physicsImage + 0x088FC0))
+            return false;
+        WritableRegion velocity(linearVelocitySlot, sizeof(*slot));
+        if (!velocity.writable)
+            return false;
+        originalSetVelocity = *slot;
+        *slot = &releaseVelocity;
+    } else if (!GetEnvironmentVariableW(L"CSRM_NO_LAUNCH_PREDICTION", nullptr, 0)) {
+        auto* slot = (MeshPose*)(coreImage + meshPoseSlot);
+        if (*slot != (MeshPose)(physicsImage + 0x086A90))
+            return false;
+        WritableRegion mesh(meshPoseSlot, sizeof(*slot), coreImage);
+        if (!mesh.writable)
+            return false;
+        *slot = &renderLaunch;
+        launchPrediction = true;
+    }
+    return true;
 }
 
 }
