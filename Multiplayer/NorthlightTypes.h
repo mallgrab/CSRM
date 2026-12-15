@@ -814,6 +814,12 @@ struct NLItemState {
     uint32_t holder;
 };
 
+struct NLGameWeaponState {
+    NLComponent component;
+    unsigned char reserved[777];
+    bool dropped, requestedDrop, dropPending;
+};
+
 struct NLCharacterInputState {
     NLComponent component;
     unsigned char reserved[16];
@@ -1601,6 +1607,7 @@ static_assert(sizeof(NLHUDWeaponData) == 40 && offsetof(NLHudWeaponModel, weapon
 static_assert(offsetof(NLHudWeaponModel, reticle) == 128 && sizeof(NLHudWeaponModel) == 160);
 
 static_assert(offsetof(NLGameInventory, equippedID) == 704 && offsetof(NLItemState, holder) == 104);
+static_assert(offsetof(NLGameWeaponState, dropped) == 825 && offsetof(NLGameWeaponState, dropPending) == 827);
 static_assert(offsetof(NLGameInventory, scriptHolstered) == 136 && offsetof(NLDamageReceiver, lastReport) == 48);
 static_assert(offsetof(NLGameInventory, playerMode) == 560 && offsetof(NLGameInventory, weaponHolstered) == 720);
 

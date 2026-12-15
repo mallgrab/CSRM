@@ -25,6 +25,28 @@ void collectEquippedWeapon(ArchetypeReplica& equipped, const NLGameInventory* in
     }
 }
 
+void restoreRespawnWeapon(NLEntity* avatar)
+{
+    const auto* inventory = (const NLGameInventory*)componentWithTable(avatar, image + 0xD54C88);
+    if (!inventory || (inventory->equippedID & serverOwner) != serverOwner)
+        return;
+    NLEntity* weapon = entityForID(inventory->equippedID);
+    if (!weapon)
+        return;
+    const auto* item = (const NLItemState*)componentWithTable(weapon, coreImage + 0x5C0588);
+    if (!item || item->holder != avatar->instanceHandle)
+        return;
+
+    const unsigned type = ((unsigned (*)())(image + 0x3B62F0))();
+    auto* state = at<NLGameWeaponState* (*)(NLEntity*, unsigned)>(0xCE0C80)(weapon, type);
+    if (state && (state->dropped || state->dropPending)) {
+        // Death drops the weapon, but LAN respawns reuse it. Let the native
+        // weapon update restore held collision, bone attachment and effects.
+        state->requestedDrop = false;
+        state->dropPending = true;
+    }
+}
+
 static bool loadedWeaponArchetype(uint64_t id)
 {
     if ((id & (serverOwner | 0x3fff)) != 0x4D)

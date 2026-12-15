@@ -405,6 +405,7 @@ void bindPlayerPins(playerLayer::Mode mode);
 
 void collectEquippedWeapon(ArchetypeReplica& equipped, const NLGameInventory* inventory);
 void applyEquippedWeapons(const GameplayFrame& frame);
+void restoreRespawnWeapon(NLEntity* avatar);
 void collectShieldRocks(GameplayFrame& frame);
 void applyShieldRocks(const GameplayFrame& frame);
 void renderShieldRock(uint64_t id, NLTransform& mesh, float fraction);

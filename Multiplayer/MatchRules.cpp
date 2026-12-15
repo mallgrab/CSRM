@@ -368,6 +368,7 @@ void updatePlayerRespawn(PlayerRespawn& respawn, NLEntity* avatar, NLGameHealth*
             }
 
             callStateMethod(setNormalizedHealth, health, 1.0f);
+            restoreRespawnWeapon(avatar);
             // Reusing the placed Jesse also reuses her last damage report.
             // An environmental death in the new life has no lethal hit.
             if (NLDamageReceiver* receiver = damageReceiver(avatar))
