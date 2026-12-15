@@ -148,6 +148,16 @@ struct LaunchPreview {
 };
 LaunchPreview preview;
 
+struct MeleePreview {
+    LaunchNotice body;
+    NLVec3 origin, direction;
+    float reach;
+};
+MeleePreview meleePreview[8];
+unsigned meleeCount;
+std::atomic<ULONGLONG> meleeStarted;
+constexpr ULONGLONG meleeRise = 65, meleeHold = 165, meleeEnd = 240;
+
 bool later(uint32_t a, uint32_t b)
 {
     return (int32_t)(a - b) > 0;
@@ -894,7 +904,7 @@ bool previewBlocked(void* scene, const NLCollisionPackage* package, NLEntity* av
     return true;
 }
 
-bool updatePreviewBounds(const NLCollisionPackage* package, const NLTransform& body)
+bool propPreviewBounds(const NLCollisionPackage* package, const float* rotation, LaunchShape& box, NLVec3& center)
 {
     void* actor = dynamicActor(package, 0);
     if (!actor)
@@ -910,12 +920,12 @@ bool updatePreviewBounds(const NLCollisionPackage* package, const NLTransform& b
     if (!(radiusSq > 0 && radiusSq < 6.25f))
         return false;
     // Expand the actor's current box to cover the displayed rotation.
-    float cosine = rotationDot(live.rotation, body.rotation);
+    float cosine = rotationDot(live.rotation, rotation);
     float margin = 2 * sqrtf(radiusSq * fmaxf(0, 1 - cosine*cosine));
-    preview.bounds.type = 3; // PxBoxGeometry
+    box.type = 3; // PxBoxGeometry
     for (unsigned i = 0; i < 3; i++)
-        preview.bounds.halfExtents[i] = 0.5f * (bounds[1][i] - bounds[0][i]) + margin;
-    preview.centerOffset = {
+        box.halfExtents[i] = 0.5f * (bounds[1][i] - bounds[0][i]) + margin;
+    center = {
         0.5f * (bounds[0][0] + bounds[1][0]) - live.position[0],
         0.5f * (bounds[0][1] + bounds[1][1]) - live.position[1],
         0.5f * (bounds[0][2] + bounds[1][2]) - live.position[2],
@@ -989,7 +999,8 @@ bool offsetBlocked(void* scene, const NLCollisionPackage* package, NLEntity* ava
             package, &body, 0, (float)end);
         const NLVec3 from{body.position[0], body.position[1], body.position[2]};
         const NLVec3 to{from.x + offset.x, from.y + offset.y, from.z + offset.z};
-        if (!updatePreviewBounds(package, body) || previewBlocked(scene, package, avatar, from, to))
+        if (!propPreviewBounds(package, body.rotation, preview.bounds, preview.centerOffset) ||
+            previewBlocked(scene, package, avatar, from, to))
             return true;
     }
     return false;
@@ -1107,7 +1118,8 @@ void advanceLaunch(void* scene, NLDynamicCollision* collision)
     ((NLTransform* (*)(const NLCollisionPackage*, NLTransform*, int, float))(physicsImage + 0x087B00))(
         package, &body, 0, 1.0f);
     const NLVec3 first{body.position[0], body.position[1], body.position[2]};
-    if (!validPosition(body.position) || !validRotation(body.rotation) || !updatePreviewBounds(package, body)) {
+    if (!validPosition(body.position) || !validRotation(body.rotation) ||
+        !propPreviewBounds(package, body.rotation, preview.bounds, preview.centerOffset)) {
         clearPreview("unsupported-bounds");
         return;
     }
@@ -1184,16 +1196,56 @@ void advanceLaunch(void* scene, NLDynamicCollision* collision)
         preview.offsets[++preview.steps] = offset;
 }
 
-NLTransform* renderLaunch(const NLCollisionPackage* package, NLTransform* mesh, float fraction)
+void renderMelee(const NLCollisionPackage* package, NLTransform& mesh, uint64_t id)
+{
+    ULONGLONG started = meleeStarted.load(std::memory_order_relaxed);
+    if (!started || GetTickCount64() - started >= meleeEnd)
+        return;
+    AcquireSRWLockShared(&clientLock);
+    started = meleeStarted.load(std::memory_order_relaxed);
+    const ULONGLONG age = GetTickCount64() - started;
+    if (started && age < meleeEnd) {
+        for (unsigned i = 0; i < meleeCount; i++) {
+            const auto& prop = meleePreview[i];
+            if (id != (prop.body.id | clientOwner) || !sameBody(prop.body, launchBody(package)))
+                continue;
+            const float lead = prop.reach * (age < meleeHold ? fminf(1, (float)age / meleeRise) :
+                              (float)(meleeEnd - age) / (meleeEnd - meleeHold));
+            const auto& dir = prop.direction;
+            const float moved = (mesh.position[0] - prop.origin.x)*dir.x +
+                                (mesh.position[1] - prop.origin.y)*dir.y +
+                                (mesh.position[2] - prop.origin.z)*dir.z;
+            const float offset = fmaxf(0, lead - fmaxf(0, moved));
+            mesh.position[0] += offset * dir.x;
+            mesh.position[1] += offset * dir.y;
+            mesh.position[2] += offset * dir.z;
+            static thread_local ULONGLONG reported;
+            if (launchTrace && offset > 0 && reported != started) {
+                reported = started;
+                char message[112];
+                sprintf_s(message, "Melee mesh preview: %016llx, offset %.3f at %llu ms", id, offset, age);
+                logMessage(message);
+            }
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&clientLock);
+}
+
+NLTransform* renderPredictedProp(const NLCollisionPackage* package, NLTransform* mesh, float fraction)
 {
     auto native = (MeshPose)(physicsImage + 0x086A90);
     NLTransform* result = native(package, mesh, fraction);
-    if (_ReturnAddress() != coreImage + meshPoseReturn ||
-        followedAvatar != (clientOwner | playerLayer::guestJesse) || !package->owner || !package->owner->state)
+    if (_ReturnAddress() != coreImage + meshPoseReturn || !package->owner || !package->owner->state)
         return result;
     const uint64_t id = package->owner->state->globalID;
-    if (id != previewRenderBody.load(std::memory_order_relaxed))
+    renderShieldRock(id, *result, fraction);
+    if (followedAvatar != (clientOwner | playerLayer::guestJesse))
         return result;
+    if (id != previewRenderBody.load(std::memory_order_relaxed)) {
+        renderMelee(package, *result, id);
+        return result;
+    }
     AcquireSRWLockExclusive(&clientLock);
     if (preview.hold.id && id == (clientOwner | preview.hold.id) && sameBody(preview.hold, launchBody(package))) {
         const ULONGLONG now = GetTickCount64(), deadline = previewDeadline();
@@ -1238,6 +1290,8 @@ void resetLaunchView()
     sawInput = launchDown = false;
     preview = {};
     previewRenderBody = 0;
+    meleeCount = 0;
+    meleeStarted = 0;
 }
 
 }
@@ -1521,6 +1575,15 @@ void applyPropMotion(void* scene)
             applyTopology(clientTopologies[i]);
         for (unsigned i = 0; i < clientIndex.count; i++)
             playBody(clientBodies[i]);
+        if (meleeCount) {
+            for (unsigned i = 0; i < meleeCount; i++)
+                if (auto* collision = propCollision(entityForID(meleePreview[i].body.id | clientOwner)))
+                    callCoreMethod(0x11E790, collision);
+            if (GetTickCount64() - meleeStarted.load(std::memory_order_relaxed) >= meleeEnd) {
+                meleeStarted = 0;
+                meleeCount = 0;
+            }
+        }
         if (preview.hold.id) {
             auto* collision = propCollision(entityForID(preview.hold.id | clientOwner));
             advanceLaunch(scene, collision);
@@ -1605,9 +1668,77 @@ void cancelLaunchPrediction()
     ReleaseSRWLockExclusive(&clientLock);
 }
 
+void previewMeleeImpulse(const Byte* request)
+{
+    if (followedAvatar != (clientOwner | playerLayer::guestJesse) ||
+        *(MeshPose*)(coreImage + meshPoseSlot) != &renderPredictedProp)
+        return;
+    NLEntity* avatar = entityForID(followedAvatar);
+    if (!avatar || avatar->instanceHandle != *(const uint32_t*)(request + 4))
+        return;
+    void* scene = at<void* (*)()>(0xCDD218)();
+    const auto& center = *(const NLVec3*)(request + 68);
+    const float radius = *(const float*)(request + 88);
+    if (!scene || !validPosition((const float*)(request + 68)) ||
+        !(*(const float*)(request + 84) >= 0 && radius > 0 && radius < 10))
+        return;
+    // Same read-only scene overlap and mask the native blast uses to find bodies.
+    using Find = size_t (*)(void*, const NLVec3*, float, uint32_t*, size_t, int);
+    uint32_t handles[64];
+    const size_t count = ((Find)(physicsImage + 0x055BD0))(scene, &center, radius, handles, _countof(handles), 0x23);
+    using Lookup = NLEntity* (*)(void*, uint32_t);
+    using Rigid = const NLRigidBody* (*)(NLEntity*);
+    AcquireSRWLockExclusive(&clientLock);
+    for (unsigned i = 0; i < meleeCount; i++)
+        if (auto* collision = propCollision(entityForID(meleePreview[i].body.id | clientOwner)))
+            callCoreMethod(0x11E790, collision);
+    meleeCount = 0;
+    for (size_t i = 0; i < min(count, _countof(handles)) && meleeCount < _countof(meleePreview); i++) {
+        NLEntity* hit = at<Lookup>(0xCE0CA0)(at<void**>(0xCE0CB8)[0], handles[i]);
+        const auto* rigid = ((Rigid)(image + 0x097030))(hit);
+        const auto* package = rigid ? rigid->package : nullptr;
+        const LaunchNotice body = launchBody(package);
+        if (!body.id || body.id == preview.hold.id || !dynamicActor(package, 0) || bodyLayer(package, 0) == 4)
+            continue;
+        NLTransform mesh;
+        ((MeshPose)(physicsImage + 0x086A90))(package, &mesh, 1.f);
+        NLVec3 origin{mesh.position[0], mesh.position[1], mesh.position[2]};
+        NLVec3 dir{origin.x - center.x, fmaxf(.25f, origin.y - center.y), origin.z - center.z};
+        const float distance = sqrtf(dir.x*dir.x + dir.y*dir.y + dir.z*dir.z);
+        if (distance >= radius)
+            continue;
+        dir = {dir.x / distance, dir.y / distance, dir.z / distance};
+        LaunchShape bounds;
+        NLVec3 shapeCenter;
+        if (!propPreviewBounds(package, mesh.rotation, bounds, shapeCenter))
+            continue;
+        const float reach = .16f * (1.f - distance / radius);
+        const NLVec3 from{origin.x + shapeCenter.x, origin.y + shapeCenter.y, origin.z + shapeCenter.z};
+        const NLVec3 to{from.x + reach*dir.x, from.y + reach*dir.y, from.z + reach*dir.z};
+        NLPhysicsQueryHit hitResult{};
+        if (!launchSweep(scene, package, avatar, bounds, from, to, hitResult, true))
+            meleePreview[meleeCount++] = {body, origin, dir, reach};
+    }
+    meleeStarted = meleeCount ? GetTickCount64() : 0;
+    if (launchTrace) {
+        char message[160];
+        sprintf_s(message, "Melee preview: %.2f %.2f %.2f radius %.2f, %zu query hits, %u mesh previews",
+                  center.x, center.y, center.z, radius, count, meleeCount);
+        logMessage(message);
+    }
+    ReleaseSRWLockExclusive(&clientLock);
+}
+
 bool installLaunchPrediction()
 {
     launchTrace = GetEnvironmentVariableW(L"CSRM_PROP_TRACE", nullptr, 0) != 0;
+    auto* mesh = (MeshPose*)(coreImage + meshPoseSlot);
+    if (*mesh != (MeshPose)(physicsImage + 0x086A90))
+        return false;
+    WritableRegion meshSlot(meshPoseSlot, sizeof(*mesh), coreImage);
+    if (!meshSlot.writable)
+        return false;
+    *mesh = &renderPredictedProp;
     if (hosting) {
         auto* slot = (SetVelocity*)(image + linearVelocitySlot);
         if (*slot != (SetVelocity)(physicsImage + 0x088FC0))
@@ -1617,15 +1748,9 @@ bool installLaunchPrediction()
             return false;
         originalSetVelocity = *slot;
         *slot = &releaseVelocity;
-    } else if (!GetEnvironmentVariableW(L"CSRM_NO_LAUNCH_PREDICTION", nullptr, 0)) {
-        auto* slot = (MeshPose*)(coreImage + meshPoseSlot);
-        if (*slot != (MeshPose)(physicsImage + 0x086A90))
-            return false;
-        WritableRegion mesh(meshPoseSlot, sizeof(*slot), coreImage);
-        if (!mesh.writable)
-            return false;
-        *slot = &renderLaunch;
-        launchPrediction = true;
+    } else {
+        launchPrediction = inputReplayAvailable &&
+            !GetEnvironmentVariableW(L"CSRM_NO_LAUNCH_PREDICTION", nullptr, 0);
     }
     return true;
 }

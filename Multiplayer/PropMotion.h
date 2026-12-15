@@ -54,6 +54,7 @@ void applyPropMotion(void* scene);
 bool installLaunchPrediction();
 void sampleLaunchInput(const NLCharacterInputFrame& input);
 void cancelLaunchPrediction();
+void previewMeleeImpulse(const unsigned char* request);
 uint32_t writePropMotion(unsigned peer, unsigned char* target, size_t capacity);
 void readPropMotion(const unsigned char* data, uint32_t size);
 

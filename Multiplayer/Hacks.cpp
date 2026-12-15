@@ -1,5 +1,6 @@
 #include "Hacks.h"
 #include "MultiplayerInternal.h"
+#include "PropMotion.h"
 #include <intrin.h>
 #include <string.h>
 #include <math.h>
@@ -117,6 +118,27 @@ void updateGuestSound(NLSoundManager* sound)
         // playback still update on the client.
         callStateMethod(updateSoundParameters, sound);
     }
+}
+
+using SetDialogueVariable = void (*)(void*, const char*, int);
+static SetDialogueVariable setDialogueVariable;
+
+static void setCombatDialogueVariable(void* manager, const char* name, int count)
+{
+    // Audio can tick while the episode's dialogue singleton is unloaded.
+    if (manager || _ReturnAddress() != image + 0x3A5DD6)
+        setDialogueVariable(manager, name, count);
+}
+
+bool installCombatDialogueGuard()
+{
+    constexpr size_t slot = 0xCDB638;
+    WritableRegion entry(slot, sizeof(SetDialogueVariable));
+    if (!entry.writable)
+        return false;
+    setDialogueVariable = at<SetDialogueVariable>(slot);
+    at<SetDialogueVariable>(slot) = &setCombatDialogueVariable;
+    return true;
 }
 
 bool useLocalPresentationCharacter()
@@ -449,7 +471,7 @@ void setLanAnimationPrediction(NLComponent* state, bool enabled)
             if (pendingAnimationAvatar == handle)
                 pendingAnimationAvatar = 0;
             ((SetAnimationPrediction)(coreImage + retailAnimationPrediction))(state, enabled);
-            if (hosting && id == (clientOwner | playerLayer::jesse) && parameters)
+            if (parameters)
                 enableParameterWriting(parameters, state->networkUpdateState == 1);
             return;
         }
@@ -463,12 +485,16 @@ void resumeLanAnimationPrediction(NLEntity* avatar)
         pendingAnimationAvatar = 0;
         return;
     }
-    if (!pendingAnimationAvatar || avatar->instanceHandle != pendingAnimationAvatar)
-        return;
     NLComponent* state = componentWithTable(avatar, coreImage + 0x5956F0);
     if (state && state->instance) {
-        void* parameters = *(void**)((Byte*)state->instance + 64);
-        if (parameters && !usesDeathAnimation(parameters))
+        Byte* parameters = *(Byte**)((Byte*)state->instance + 64);
+        if (!parameters)
+            return;
+        // Travel can allocate a new parameter block after possession has
+        // already put the new mixer into local prediction.
+        if (state->networkUpdateState == 1 && !parameters[32])
+            enableParameterWriting(parameters, true);
+        if (pendingAnimationAvatar == avatar->instanceHandle && !usesDeathAnimation(parameters))
             setLanAnimationPrediction(state, true);
     }
 }
@@ -637,6 +663,127 @@ static bool protectCode(Byte* code, size_t size)
         return false;
     }
     FlushInstructionCache(GetCurrentProcess(), code, size);
+    return true;
+}
+
+static bool callsEntry(size_t call, size_t entry)
+{
+    int32_t displacement;
+    memcpy(&displacement, image + call + 1, sizeof(displacement));
+    return image[call] == 0xE8 && call + 5 + displacement == entry;
+}
+
+static void* makeCallThunk(size_t call, const void* replacement)
+{
+    Byte* thunk = allocateNearCode(call);
+    if (!thunk)
+        return nullptr;
+    Byte jump[] = {0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // jmp [rip], then address
+    memcpy(jump + 6, &replacement, sizeof(replacement));
+    memcpy(thunk, jump, sizeof(jump));
+    return protectCode(thunk, sizeof(jump)) ? thunk : nullptr;
+}
+
+static void redirectCall(size_t call, const void* thunk)
+{
+    int32_t displacement = (int32_t)((const Byte*)thunk - (image + call + 5));
+    memcpy(image + call + 1, &displacement, sizeof(displacement));
+    FlushInstructionCache(GetCurrentProcess(), image + call, 5);
+}
+
+static void queueServerExplosion(void* system, const Byte* request)
+{
+    const uint32_t source = *(const uint32_t*)(request + 4);
+    if (source && !(source & 0x80000000u)) {
+        using Lookup = NLEntity* (*)(void*, uint32_t);
+        NLEntity* actor = at<Lookup>(0xCE0CA0)(at<void**>(0xCE0CB8)[0], source);
+        // A listen host can evaluate the impact in both worlds. The stock
+        // self-hit filter compares entity pointers, so it only finds the
+        // caster when the source belongs to the authoritative world.
+        if (actor && avatarSlot(actor->globalID | serverOwner) >= 0)
+            return;
+    }
+
+    callStateMethod(0x3D5DA0, system, request);
+}
+
+bool installServerExplosionOwner()
+{
+    constexpr size_t calls[] = {0x177418, 0x0E4353}; // shared explosion queue and Slam's inline path
+    for (size_t call : calls)
+        if (!callsEntry(call, 0x3D5DA0))
+            return false;
+    WritableRegion shared(calls[0], 5, image, PAGE_EXECUTE_READWRITE);
+    WritableRegion slam(calls[1], 5, image, PAGE_EXECUTE_READWRITE);
+    if (!shared.writable || !slam.writable)
+        return false;
+    const void* thunk = makeCallThunk(calls[1], (const void*)&queueServerExplosion);
+    if (!thunk)
+        return false;
+    for (size_t call : calls)
+        redirectCall(call, thunk);
+    return true;
+}
+
+using SceneGetter = void* (*)();
+static SceneGetter getServerScene;
+
+static void* meleeImpactScene()
+{
+    if (_ReturnAddress() == image + 0x0D059E)
+        return at<SceneGetter>(0xCDD218)();
+    return getServerScene();
+}
+
+static void queueMeleeExplosion(const Byte* request)
+{
+    // The local animation's ground query and effects run on the guest.
+    // Only the native server-side cast may submit the gameplay blast.
+    if (*(const uint32_t*)(request + 4) & 0x80000000u)
+        callStateMethod(0x1773A0, request);
+    else
+        previewMeleeImpulse(request);
+}
+
+static uintptr_t createMeleePointLight(void* lights, uint32_t name, NLEntity* owner, float fadeIn,
+                                     float duration, float fadeOut, float intensity, const float* color,
+                                     float radius, float range, bool flag, bool attach, int bone,
+                                     const void* transform, bool effect)
+{
+    if (name == meleeLightName && owner->globalID == followedAvatar && !intensity) {
+        AcquireSRWLockShared(&frameLock);
+        const float sample = clientGameplay.meleeLightIntensity;
+        const bool available = receivedGameplay && GetTickCount64() - receivedAt < 500;
+        ReleaseSRWLockShared(&frameLock);
+        if (available && isfinite(sample) && sample > 0) {
+            // The authored client event runs locally, but its intensity
+            // lookup explicitly reads the server's global-variable system.
+            intensity = sample;
+            markPredictedMeleeLight();
+        }
+    }
+    return ((decltype(&createMeleePointLight))(image + 0x371270))(
+        lights, name, owner, fadeIn, duration, fadeOut, intensity, color, radius, range, flag, attach, bone, transform, effect);
+}
+
+bool installGuestMeleeImpact()
+{
+    constexpr size_t queue = 0x0D042F, scene = 0xCDCDD0, light = 0x13E5ED;
+    if (!callsEntry(queue, 0x1773A0) || !callsEntry(light, 0x371270))
+        return false;
+    WritableRegion call(queue, 5, image, PAGE_EXECUTE_READWRITE);
+    WritableRegion getter(scene, sizeof(SceneGetter));
+    WritableRegion lightCall(light, 5, image, PAGE_EXECUTE_READWRITE);
+    if (!call.writable || !getter.writable || !lightCall.writable)
+        return false;
+    const void* thunk = makeCallThunk(queue, (const void*)&queueMeleeExplosion);
+    const void* lightThunk = makeCallThunk(light, (const void*)&createMeleePointLight);
+    if (!thunk || !lightThunk)
+        return false;
+    getServerScene = at<SceneGetter>(scene);
+    at<SceneGetter>(scene) = &meleeImpactScene;
+    redirectCall(queue, thunk);
+    redirectCall(light, lightThunk);
     return true;
 }
 

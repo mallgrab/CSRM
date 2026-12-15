@@ -34,6 +34,10 @@ struct WorldAbilityMotion {
     AnimatedTarget hitTarget;
     float hitMotion[8];
     uint8_t teleport, unlocks, shield, launchStrafe, compelling, hasCompelTarget, hit, dead;
+    float launchTarget[3];
+    int launchStage, launchEndReason;
+    float weaponShotAge;
+    uint8_t launchActive;
 };
 void receiveAbilities(const WorldAbilityMotion& state);
 bool launchPickupAllowed();

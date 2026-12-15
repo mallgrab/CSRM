@@ -199,7 +199,7 @@ bool install()
     WritableRegion inputLength(predictions::clientInputLengthBranch, sizeof(predictions::skipInputLength), image, PAGE_EXECUTE_READWRITE);
     WritableRegion jumpSetup(predictions::abilityStart, predictions::abilityBytes, image, PAGE_EXECUTE_READWRITE);
     WritableRegion timeline(setupTimelineSlot, sizeof(&setupLanTimeline));
-    WritableRegion hudMethods(hudUpdateSlot, sizeof(&updateGuestHud));
+    WritableRegion hudMethods(hudUpdateSlot, sizeof(&updateLanHud));
     WritableRegion gameEvents(postGameEventSlot, sizeof(&postLanGameEvent));
 
     WritableRegion layerFrames(loadStreamingFrameSlot, sizeof(loadStreamingFrame) + sizeof(LoadPredictedFrame), netImage);
@@ -224,9 +224,11 @@ bool install()
     if (latencyMs && !latency.writable)
         return false;
 
-    if (!hosting && !useLocalPresentationCharacter())
+    if (!hosting && (!useLocalPresentationCharacter() || !installGuestMeleeImpact()))
         return false;
-    if (hosting && !installGuestLaunchAim())
+    if (hosting && (!installGuestLaunchAim() || !installServerExplosionOwner()))
+        return false;
+    if (!installReticleTargeting() || !installCombatDialogueGuard())
         return false;
 
     if (latencyMs) {
@@ -276,8 +278,8 @@ bool install()
         at<EnableManager>(enableManagerSlot) = &enableLevelManager;
     }
 
+    at<void (*)(NLHudPage*)>(hudUpdateSlot) = &updateLanHud;
     if (!hosting) {
-        at<void (*)(NLHudPage*)>(hudUpdateSlot) = &updateGuestHud;
         at<void (*)(NLOutfitState*)>(outfitInitSlot) = &initializeGuestOutfit;
         at<WorldBaseline>(worldBaselineSlot) = &createGuestWorldBaseline;
         at<ServerAction>(serverActionSlot) = &dispatchServerAction;
@@ -307,8 +309,8 @@ bool install()
     inputReplayAvailable = installInputReplay();
     if (!inputReplayAvailable)
         logMessage("Input replay hooks are unavailable on this build.");
-    if ((hosting || inputReplayAvailable) && !installLaunchPrediction())
-        logMessage("Launch prediction hooks are unavailable on this build.");
+    if (!installLaunchPrediction())
+        logMessage("Prop prediction hooks are unavailable on this build.");
     return true;
 }
 

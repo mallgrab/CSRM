@@ -5,6 +5,7 @@
 #include "Predictions.h"
 #include "Hacks.h"
 #include "NorthlightTypes.h"
+#include "PlayerLayer.h"
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -31,6 +32,7 @@ const struct { uint32_t type; const char* name; } movementComponents[] = {
     {0xBFAAB6C1, "MovementSystemComponent"}, {0xBFB5835E, "LocomotionProbeComponent"},
     {0x7FAA29D5, "AbilityJumpComponent"}, {0x682B350D, "MantleComponent"},
     {0x0B51526C, "GameAnimationInputMovementComponent"}, {0x3F623633, "GameAnimationInputAbilityComponent"},
+    {0x5E7EA251, "GameAnimationInputWeaponComponent"},
     {0xBA766101, "AbilityLevitateComponent"}, {0x2794DA9A, "AbilityDodgeComponent"},
     {0x67D31989, "AbilitySprintComponent"}, {0x05C3CA15, "AbilitySlamComponent"},
     {0xEDFD8CC3, "AbilityMeleeComponent"}, {0xFAEEB13A, "AbilityForwardShieldComponent"},
@@ -240,6 +242,7 @@ struct {
     AnimationInputs* animation;
     NLComponent *input, *jump, *mantle;
     NLComponent* abilities[6];
+    Byte* weaponAnimationInput;
     Byte* abilityLogic;
     Byte* shieldActive;
     const Byte* aimPosition;
@@ -609,6 +612,13 @@ void receiveAbilities(const WorldAbilityMotion& state)
         local.launchPress = {};
         local.compelPress = {};
     }
+    if (local.weaponAnimationInput && local.authority.teleport == state.teleport && !state.dead &&
+        state.weaponShotAge >= 0 && state.weaponShotAge < 0.1f &&
+        state.weaponShotAge < local.authority.weaponShotAge) {
+        // A restart of the native recoil clock marks an authority shot.
+        local.weaponAnimationInput[401] = 1;
+        *(float*)(local.weaponAnimationInput + 404) = 0;
+    }
     local.authority = state;
     if (local.abilityLogic)
         for (unsigned i = 0; i < 7; i++)
@@ -652,9 +662,11 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     const uint32_t animState = crc("coregame::AnimationSystemComponentState", 0);
     const uint32_t animInput = crc("GameAnimationInputMovementComponent", 0);
     const uint32_t animAbility = crc("GameAnimationInputAbilityComponent", 0);
+    const uint32_t animWeapon = crc("GameAnimationInputWeaponComponent", 0);
     const uint32_t animOutput = crc("GameAnimationOutputComponent", 0);
     const uint32_t melee = crc("AbilityMeleeComponentState", 0);
     const uint32_t animLogic = crc("coregame::LogicAnimationControlComponent", 0);
+    const uint32_t animSystem = crc("coregame::AnimationSystemComponent", 0);
     const uint32_t inputLogic = crc("AbilityInputLogicComponentState", 0);
     constexpr unsigned componentCount = sizeof(movementComponents) / sizeof(movementComponents[0]);
     uint32_t destinations[componentCount * 2];
@@ -674,7 +686,7 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     Byte* systemFlow = nullptr;
     Byte* capsuleFlow = nullptr;
     void* animationInput = nullptr;
-    void* abilityAnimationInput = nullptr;
+    Byte* abilityAnimationInput = nullptr;
     NLComponent* fall = nullptr;
     for (uint32_t i = 0; i < nodes.count; i++) {
         const Node& node = storage[i];
@@ -687,7 +699,8 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
         else if (node.type == fallState) fall = state;
         else if (node.type == animState) local.animation = (AnimationInputs*)state;
         else if (node.type == animInput) animationInput = state;
-        else if (node.type == animAbility) abilityAnimationInput = state;
+        else if (node.type == animAbility) abilityAnimationInput = (Byte*)state;
+        else if (node.type == animWeapon) local.weaponAnimationInput = (Byte*)state;
         else if (node.type == transform) local.root = (NLTransformComponent*)state;
         else if (node.type == crc("coregame::MovementModelComponentState", 0)) local.model = (MovementModel*)state;
         else if (node.type == crc("coregame::MeshComponentState", 0)) local.mesh = (NLCharacterMeshState*)state;
@@ -736,21 +749,23 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
 
     // Use Jesse's shipped connections in base-to-derived override order.
     // Only the owning avatar publishes a collider pose.
+    const bool guest = (avatar->globalID & ~(3ULL << 62)) == playerLayer::guestJesse;
     Blueprint** bases = (Blueprint**)blueprint->inheritance.data;
     for (uint32_t i = blueprint->inheritance.count; i-- > 0;) {
         const NLVector& table = bases[i]->server.resolved;
         Connection* entries = (Connection*)table.data;
         for (uint32_t j = 0; j < table.count; j++) {
             Connection& edge = entries[j];
-            // P7 routes the melee-hit animation event to CreateDamage. Only
-            // authority handles hits; the owner's mixer still plays the strike.
-            if (edge.sourceType == animOutput && edge.targetType == melee)
+            // The guest's impact hook keeps the native effects and ground
+            // query local; its hit event must never submit a gameplay blast.
+            if (!guest && edge.sourceType == animOutput && edge.targetType == melee)
                 continue;
             bool movement = edge.sourceType == capsule && (edge.targetType == transform || edge.targetType == collision);
             movement |= edge.targetType == inputLogic || edge.targetType == weapon;
             movement |= edge.sourceType == slam && edge.targetType == animState;
             movement |= edge.sourceType == modelState && (edge.targetType == animState || edge.targetType == animLogic);
             movement |= edge.sourceType == animInput && edge.targetType == animLogic;
+            movement |= edge.sourceType == animWeapon && (edge.targetType == animLogic || edge.targetType == animSystem);
             for (uint32_t type : destinations)
                 movement |= edge.targetType == type;
             if (movement) {
@@ -784,6 +799,16 @@ void connect(NLEntity* avatar, NLGameClientController* controller, Byte* game, B
     (*(Update*)(game + 0xD4DD90))(animationInput);
     if (abilityAnimationInput)
         ((Update)(game + 0x311200))(abilityAnimationInput);
+    if (abilityAnimationInput && guest) {
+        // Supply the native Launch animation pins without starting the
+        // server-only ability state machine in the presentation world.
+        *(const Byte**)(abilityAnimationInput + 192) = &local.authority.launchActive;
+        *(const int**)(abilityAnimationInput + 224) = &local.authority.launchStage;
+        *(const float**)(abilityAnimationInput + 240) = local.authority.launchTarget;
+        *(const int**)(abilityAnimationInput + 256) = &local.authority.launchEndReason;
+    }
+    if (local.weaponAnimationInput)
+        ((Update)(game + 0x31EB20))(local.weaponAnimationInput);
     (*(Unlock*)(core + 0x58DEF8))(&lock);
 }
 

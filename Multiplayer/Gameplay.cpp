@@ -21,6 +21,7 @@ static void collectGameplay(float deltaTime)
     GameplayFrame frame{};
     frame.version = gameplayVersion;
     frame.replayReply = inputReplayReply();
+    frame.meleeLightIntensity = collectMeleeLightIntensity();
 
     NLServerSession* session = at<NLSessionManager*>(sessionManagerPtr)->server->session;
     updateModeRound(session, frame.score, deltaTime);
@@ -62,6 +63,8 @@ static void collectGameplay(float deltaTime)
             predictions::WorldAbilityMotion& motion = frame.abilityMotion[slot];
             motion.input = controller->input.inputIndex;
             motion.teleport = transform->teleportSequence;
+            const NLComponent* weapon = componentWithTable(avatar, image + 0xD4E2F0);
+            motion.weaponShotAge = weapon && weapon->instance ? *(const float*)((const Byte*)weapon->instance + 404) : 10.0f;
             motion.unlocks = 0x80;
             for (unsigned i = 0; i < 7; i++)
                 motion.unlocks |= (logic[1116 + 12*i] != 0) << i;
@@ -78,6 +81,16 @@ static void collectGameplay(float deltaTime)
             }
             const Byte* launch = (Byte*)componentWithTable(avatar, image + 0xCFE830);
             motion.launchStrafe = launch && launch[1240];
+            if (slot == 1) {
+                const NLComponent* animation = componentWithTable(avatar, image + 0xD4BEA0);
+                if (animation && animation->instance) {
+                    const Byte* input = (const Byte*)animation->instance;
+                    motion.launchActive = **(const bool* const*)(input + 192);
+                    motion.launchStage = **(const int* const*)(input + 224);
+                    memcpy(motion.launchTarget, *(const float* const*)(input + 240), sizeof(motion.launchTarget));
+                    motion.launchEndReason = **(const int* const*)(input + 256);
+                }
+            }
             const Byte* compel = (Byte*)componentWithTable(avatar, image + 0xCEFA20);
             if (compel && *(const uint32_t*)(compel + 368)) {
                 // The native idle target search already checked health, range,
@@ -120,6 +133,7 @@ static void collectGameplay(float deltaTime)
         if (slot == 1)
             collectGuestHud(frame.guestHud, avatar, health, inventory);
     }
+    collectShieldRocks(frame);
 
     AcquireSRWLockExclusive(&frameLock);
     const NLHUDHealth& previousHealth = serverGameplay.guestHud.health;
@@ -155,6 +169,7 @@ void finishServerAIFrame(NLBonsaiManager* manager, float deltaTime)
 
 void resetGameplayForMenu()
 {
+    resetEquipment();
     clearPropOrder();
     clearLevelReplay();
     resumeLanAnimationPrediction(nullptr);
@@ -205,9 +220,15 @@ void updateLanInGame(NLInGameState* inGame, float deltaTime)
     AcquireSRWLockShared(&frameLock);
     bool received = receivedGameplay && GetTickCount64() - receivedAt < 500;
     frame = clientGameplay;
+    if (hosting) {
+        frame.shieldRockCount = serverGameplay.shieldRockCount;
+        memcpy(frame.shieldRocks, serverGameplay.shieldRocks, frame.shieldRockCount * sizeof(frame.shieldRocks[0]));
+    }
     ReleaseSRWLockShared(&frameLock);
 
     int slot = lobby::localSlot();
+    if ((received || hosting) && slot >= 0 && slot < playerLimit)
+        applyShieldRocks(frame);
     if (received && slot >= 0 && slot < playerLimit) {
         if (!hosting) {
             receiveReplayReply(frame.replayReply);

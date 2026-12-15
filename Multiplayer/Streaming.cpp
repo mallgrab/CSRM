@@ -14,7 +14,8 @@ constexpr size_t preUpdateAction = 0x11902AC, multiplayerWorldUpdateVtable = 0xD
 
 size_t gameplaySize(const GameplayFrame& frame)
 {
-    return offsetof(GameplayFrame, enemies) + frame.enemyCount * sizeof(EnemyPose);
+    return offsetof(GameplayFrame, enemies) + frame.enemyCount * sizeof(EnemyPose) +
+           frame.shieldRockCount * sizeof(frame.shieldRocks[0]);
 }
 
 NLLoadingParameters* makeLevelParameters(NLLoadingParameters* result, int mode, const NLString* world,
@@ -76,7 +77,11 @@ void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStr
 
     FrameFooter footer{size, orderSize, motionSize, frameMagic};
     Byte* gameplay = packet->cursor + orderSize + motionSize;
-    memcpy(gameplay, &frame, size);
+    if (size) {
+        const size_t rocks = frame.shieldRockCount * sizeof(frame.shieldRocks[0]);
+        memcpy(gameplay, &frame, size - rocks);
+        memcpy(gameplay + size - rocks, frame.shieldRocks, rocks);
+    }
     memcpy(gameplay + size, &footer, sizeof(footer));
     packet->cursor = gameplay + size + sizeof(footer);
 }
@@ -118,10 +123,13 @@ bool applyGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, unsig
 
     if (frame.frame != to || frame.version != gameplayVersion ||
         frame.healthEffect[0] > dead || frame.healthEffect[1] > dead ||
-        frame.enemyCount > enemyLimit || frame.arenaEnemyCount > frame.enemyCount || footer.size != gameplaySize(frame))
+        frame.enemyCount > enemyLimit || frame.arenaEnemyCount > frame.enemyCount ||
+        frame.shieldRockCount > shieldRockLimit || footer.size != gameplaySize(frame))
         return true;
 
-    memcpy(frame.enemies, data + prefix, footer.size - prefix);
+    const size_t enemies = frame.enemyCount * sizeof(frame.enemies[0]);
+    memcpy(frame.enemies, data + prefix, enemies);
+    memcpy(frame.shieldRocks, data + prefix + enemies, frame.shieldRockCount * sizeof(frame.shieldRocks[0]));
 
     AcquireSRWLockExclusive(&frameLock);
 
@@ -326,7 +334,7 @@ void enterLoading(NLLoadingState* state)
     clearLevelReplay();
     resetHud();
     lastModels = {};
-    memset(spawnedWeapons, 0, sizeof(spawnedWeapons));
+    resetEquipment(true);
     memset(spawnedEnemies, 0, sizeof(spawnedEnemies));
     memset(displayRoots, 0, sizeof(displayRoots));
     followedAvatar = 0;
@@ -421,6 +429,9 @@ void collectEnemy(GameplayFrame& frame, NLEntity* actor, bool arena, bool dynami
     sample.dynamic = dynamic;
     sample.hidden = (actor->hideReasons & 4) != 0;
     sample.meshHidden = (mesh->invisibleReasons & 2) != 0;
+    using CharacterInfo = const Byte* (*)(NLCharacterManager*, NLEntity*);
+    const Byte* info = ((CharacterInfo)(image + 0x110040))(at<NLCharacterManager*>(serverCharacters), actor);
+    sample.targetType = info[3] ? 0 : (info[2] ? 1 : 2);
     sample.mesh = mesh->resourceID;
     sample.material = mesh->material;
     memcpy(sample.position, root->world.position, sizeof(sample.position));

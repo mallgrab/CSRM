@@ -1126,10 +1126,17 @@ struct NLShieldObject {
     unsigned char reserved[72];
 };
 
+struct NLShieldRock {
+    uint32_t propHandle;
+    unsigned char reserved[44];
+};
+
 struct NLShieldAbility {
     NLComponent component;
     unsigned char reserved[472];
     NLVector heldObjects;
+    unsigned char reserved2[472];
+    NLVector rockPool;
 };
 
 struct NLGfxGraphInstance {
@@ -1567,6 +1574,7 @@ struct NLUIGTResponse {
 static_assert(sizeof(NLLevelName) == 160 && sizeof(NLNetworkAddress) == 168);
 
 static_assert(sizeof(NLShieldObject) == 80 && offsetof(NLShieldAbility, heldObjects) == 520);
+static_assert(sizeof(NLShieldRock) == 48 && offsetof(NLShieldAbility, rockPool) == 1016);
 static_assert(offsetof(NLGfxGraphInstance, graphEnabled) == 48 && offsetof(NLHudDeathPin, showDeath) == 112);
 static_assert(offsetof(NLHealthModel, criticalHealth) == 98 && offsetof(NLHealthModel, lowHealth) == 99);
 static_assert(offsetof(NLEntity, flags) == 44 && offsetof(NLCharacterMeshState, resourceID) == 368);

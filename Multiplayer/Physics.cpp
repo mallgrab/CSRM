@@ -174,6 +174,14 @@ void finishClientPropLoad()
     ReleaseSRWLockExclusive(&propOrderLock);
 }
 
+bool clientPropOrderPending()
+{
+    AcquireSRWLockShared(&propOrderLock);
+    bool pending = queueClient;
+    ReleaseSRWLockShared(&propOrderLock);
+    return pending;
+}
+
 void clearPropOrder()
 {
     AcquireSRWLockExclusive(&propOrderLock);

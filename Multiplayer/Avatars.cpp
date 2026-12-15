@@ -87,7 +87,7 @@ void followLocalAvatar(NLEntity* avatar, NLGameClientController* controller)
         AcquireSRWLockShared(&frameLock);
         predictions::WorldAbilityMotion motion = (hosting ? serverGameplay : clientGameplay).abilityMotion[slot];
         ReleaseSRWLockShared(&frameLock);
-        if ((!motion.hasCompelTarget || validPosition(motion.target)) &&
+        if (validPosition(motion.launchTarget) && (!motion.hasCompelTarget || validPosition(motion.target)) &&
             (!motion.hit || (validRotation(motion.hitTarget.world) && validPosition(motion.hitTarget.world + 4) &&
                              isfinite(motion.hitTarget.time) && validRotation(motion.hitMotion) && validPosition(motion.hitMotion + 4))))
             predictions::receiveAbilities(motion);

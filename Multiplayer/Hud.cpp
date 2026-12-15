@@ -68,11 +68,26 @@ bool postLanGameEvent(NLEntity* owner, const char* event)
     if (_ReturnAddress() == image + 0x34CAF4 && owner && owner->globalID == (serverOwner | playerLayer::guestJesse)) {
         const char* name = strrchr(event, '\\') + 1; // The native helper prepends "global_events\\".
         if (!strcmp(name, "health_low") || !strcmp(name, "health_critical") ||
-            !strcmp(name, "exit_health_low") || !strcmp(name, "exit_health_critical"))
+            !strcmp(name, "exit_health_low") || !strcmp(name, "exit_health_critical") ||
+            !strcmp(event, "global_events\\player\\OnDeath"))
             return false;
     }
 
     return ((decltype(&postLanGameEvent))(coreImage + postGameEventEntry))(owner, event);
+}
+
+static bool reticleAllowsTarget(const NLHudWeaponModel& model)
+{
+    // HUDWeaponModel_classifyTarget first checks the active weapon's block flag.
+    return model.activeWeapon && !((const Byte*)model.activeWeapon)[0x580];
+}
+
+static int untargetedReticleColor(const NLHudWeaponModel& model)
+{
+    static const NLTargetSelector noTarget{};
+    using Classify = int (*)(int, const NLComponent*, const NLTargetSelector*, const NLComponent*, NLCharacterManager*);
+    return ((Classify)(image + 0x5A9120))(model.reticle.type, model.activeWeapon, &noTarget,
+                                       model.weaponComponents[1], nullptr);
 }
 
 void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* health, NLGameInventory* inventory)
@@ -119,6 +134,8 @@ void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* h
 
         hud.weapon = model.weaponData;
         hud.reticle = model.reticle;
+        hud.reticleAllowsTarget = reticleAllowsTarget(model);
+        hud.untargetedColor = (uint8_t)untargetedReticleColor(model);
 
         // The roster classifies the campaign Jesse as friendly. For the
         // guest in Deathmatch she is the opposing player.
@@ -209,7 +226,20 @@ void updateHealthEffect(NLHudPage* hud, HealthEffect effect)
     }
 }
 
-void updateGuestHud(NLHudPage* hud)
+static int reticleTargetType(const GameplayFrame& frame, uint64_t id, int untargeted)
+{
+    int slot = avatarSlot(id | serverOwner);
+    if (slot >= 0)
+        return frame.healthEffect[slot] == dead ? 0 : (activeMode == playerLayer::deathmatch ? 1 : 2);
+    for (unsigned i = 0; i < frame.enemyCount; i++) {
+        const EnemyPose& enemy = frame.enemies[i];
+        if (enemy.id == id)
+            return enemy.hidden || enemy.meshHidden || enemy.targetType > 2 ? 0 : enemy.targetType;
+    }
+    return untargeted;
+}
+
+void updateLanHud(NLHudPage* hud)
 {
     callStateMethod(hudUpdate, hud);
 
@@ -219,13 +249,26 @@ void updateGuestHud(NLHudPage* hud)
     AcquireSRWLockShared(&frameLock);
     GuestHudState state = clientGameplay.guestHud;
     bool received = receivedGameplay;
+    NLHudWeaponModel* model = hud->weaponModel;
+    const int nativeTarget = hosting ? model->reticle.targetType : state.reticle.targetType;
+    int targetType = nativeTarget;
+    uint64_t target;
+    if (received && GetTickCount64() - receivedAt < 500 && localReticleHit(target) &&
+        (hosting ? reticleAllowsTarget(*model) : state.reticleAllowsTarget))
+        targetType = reticleTargetType(clientGameplay, target, hosting ? untargetedReticleColor(*model) : state.untargetedColor);
     ReleaseSRWLockShared(&frameLock);
-
-    if (!received || !state.health.maxHealth)
-        return;
 
     using View = NLView* (*)(NLUISystem*, uint32_t);
     NLView* view = at<View>(getViewSlot)(hud->base.page.system, hud->base.page.viewIndex);
+    if (hosting) {
+        if (targetType != nativeTarget) {
+            model->reticle.targetType = targetType;
+            callStateMethod(0x592D90, hud->reticleModel, view, model);
+        }
+        return;
+    }
+    if (!received || !state.health.maxHealth)
+        return;
 
     // Health and targeting components are server-only. Publish their values to
     // the same bound Coherent models that UIHud::update uses in single-player.
@@ -242,14 +285,13 @@ void updateGuestHud(NLHudPage* hud)
         view->methods->updateModel(view, &hud->health, ((Binding)(image + 0x592180))(view, &hud->health));
     }
 
-    NLHudWeaponModel* model = hud->weaponModel;
-
     if (memcmp(&model->weaponData, &state.weapon, sizeof(state.weapon)) != 0) {
         model->weaponData = state.weapon;
         view->methods->updateModel(view, &model->weaponData, ((Binding)(image + 0x5A9E10))(view, &model->weaponData));
     }
 
     model->reticle = state.reticle;
+    model->reticle.targetType = targetType;
     callStateMethod(0x592D90, hud->reticleModel, view, model);
 
     if (model->aiming != state.aiming) {
@@ -266,5 +308,6 @@ void resetHud()
 {
     displayedScore = {};
     displayedReplay = UINT_MAX;
+    clearReticleHit();
 }
 }

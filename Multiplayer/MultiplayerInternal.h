@@ -137,9 +137,11 @@ using PinAt = NLDeathPin* (*)(NLFlowNodeType*, unsigned);
 using ClearAvatar = void (*)(NLServerSession*, NLEntity*);
 constexpr uint64_t clientOwner = 2ULL << 62, serverOwner = 3ULL << 62;
 constexpr int playerLimit = 2, enemyLimit = 32;
+constexpr unsigned shieldRockLimit = 75 * playerLimit;
+constexpr uint32_t meleeLightName = 0x0A3D6EE8; // telemelee_light
 enum HealthEffect : uint8_t { noHealthSample, healthy, lowHealth, criticalHealth, dead };
 
-struct EquippedWeapon {
+struct ArchetypeReplica {
     uint64_t id, archetype;
 };
 
@@ -149,6 +151,8 @@ struct GuestHudState {
     NLReticleInputs reticle;
     NLHUDAbilityResource resource;
     bool aiming;
+    bool reticleAllowsTarget;
+    uint8_t untargetedColor;
 };
 
 struct RoundScore {
@@ -159,7 +163,13 @@ struct RoundScore {
 struct EnemyPose {
     uint64_t id, archetype, mesh, material;
     float rotation[4], position[3];
-    uint8_t dynamic, hidden, meshHidden;
+    uint8_t dynamic, hidden, meshHidden, targetType;
+};
+
+struct ShieldRockPose {
+    uint64_t id, archetype;
+    float rotation[4], position[3];
+    uint8_t heldBy, pooled; // Holder slot + 1; zero after release.
 };
 
 struct ReplayReply {
@@ -174,13 +184,16 @@ struct GameplayFrame {
     HealthEffect healthEffect[playerLimit];
     uint8_t version;
     predictions::WorldAbilityMotion abilityMotion[playerLimit];
-    EquippedWeapon equipment[playerLimit];
+    ArchetypeReplica equipment[playerLimit];
     GuestHudState guestHud;
     RoundScore score;
     uint8_t cameraMode; // Zero until the host publishes a mode; otherwise native mode + 1
-    uint8_t enemyCount, arenaEnemyCount;
+    uint8_t enemyCount, arenaEnemyCount, shieldRockCount;
     ReplayReply replayReply;
+    float meleeLightIntensity;
+    float shieldOrigin[playerLimit][3];
     EnemyPose enemies[enemyLimit];
+    ShieldRockPose shieldRocks[shieldRockLimit];
 };
 
 struct FrameFooter {
@@ -188,7 +201,7 @@ struct FrameFooter {
 };
 
 constexpr uint32_t frameMagic = 0x50525343; // CSRP
-constexpr uint8_t gameplayVersion = 24;
+constexpr uint8_t gameplayVersion = 27;
 
 static_assert(sizeof(EnemyPose) == 64);
 
@@ -390,8 +403,12 @@ void updateInputTarget(NLEntity* avatar, const NLCharacterInputFrame* frame);
 void readServerInput(NLGameServerController* controller, void* buffer);
 void bindPlayerPins(playerLayer::Mode mode);
 
-void collectEquippedWeapon(EquippedWeapon& equipped, const NLGameInventory* inventory);
+void collectEquippedWeapon(ArchetypeReplica& equipped, const NLGameInventory* inventory);
 void applyEquippedWeapons(const GameplayFrame& frame);
+void collectShieldRocks(GameplayFrame& frame);
+void applyShieldRocks(const GameplayFrame& frame);
+void renderShieldRock(uint64_t id, NLTransform& mesh, float fraction);
+void resetEquipment(bool traveling = false);
 
 void finishServerAIFrame(NLBonsaiManager* manager, float deltaTime);
 void resetGameplayForMenu();
@@ -408,6 +425,7 @@ void beginServerPropOrder();
 void finishServerPropLoad();
 void beginClientPropOrder();
 void finishClientPropLoad();
+bool clientPropOrderPending();
 void flushOrderedSceneQueries(void* scene);
 void postUpdatePropScene(void* scene);
 void clearPropOrder();
@@ -445,6 +463,8 @@ void revealEncounterCharacters(const NLVector& characters);
 void resetCapsule(NLCharacterControllerState* state, NLPhysicsController* body, const NLTransform& pose);
 bool installReplayInputCopy(NLCharacterInputFrame* (*replacement)(NLCharacterInputFrame*, const NLCharacterInputFrame*));
 bool installGuestLaunchAim();
+bool installServerExplosionOwner();
+bool installGuestMeleeImpact();
 void tuneStairSweep(Byte* physics);
 NLManagerMask networkedLayers(NLWorldFacade* facade, const NLManagerMask& enabled);
 
@@ -461,6 +481,8 @@ void bindAnimationPins();
 NLNamedMutex* createProfileMutex(NLNamedMutex* result, const NLLevelName*, bool owned);
 void resolveHighlightOwner(uint64_t* target, const uint64_t* owner);
 void queueClientMessage(NLMultiplayerClient* client, ClientMessage* event);
+float collectMeleeLightIntensity();
+void markPredictedMeleeLight();
 void initializeLanPhysics();
 void buildGameplayDelta(NLWorldFacade* facade, unsigned from, unsigned to, NLStream* packet, int role,
                         const NLManagerMask* enabled, const NLManagerMask* initial);
@@ -482,7 +504,11 @@ bool postLanGameEvent(NLEntity* owner, const char* event);
 void collectGuestHud(GuestHudState& hud, NLEntity* avatar, const NLGameHealth* health, NLGameInventory* inventory);
 void showRoundScore(NLHudPage* hud, const RoundScore& score);
 void updateHealthEffect(NLHudPage* hud, HealthEffect effect);
-void updateGuestHud(NLHudPage* hud);
+void updateLanHud(NLHudPage* hud);
+bool installReticleTargeting();
+bool installCombatDialogueGuard();
+bool localReticleHit(uint64_t& target);
+void clearReticleHit();
 void resetHud();
 void enterReplayWindow();
 void stopInputReplay();
