@@ -58,8 +58,8 @@ struct ReplayPoseSample {
 volatile LONG replayCommand;
 static volatile LONG macroRequested;
 static unsigned macroCount, macroNext;
-static uint32_t macroStartTick, macroSampleTick;
-static bool macroSampleReady;
+static uint32_t macroStartTick, macroSampleTick, macroSentInput;
+static bool macroSampleReady, macroSampleSent;
 static NLCharacterInputFrame macroSample;
 enum MacroKeyState : Byte { macroUntouched, macroUp, macroDown };
 static MacroKeyState macroKeys[256];
@@ -272,7 +272,7 @@ static void updateInputMacro(bool canStart)
     uint32_t tick = inputReplayTick();
     if (macroSampleReady && macroSampleTick == tick)
         return;
-    macroSampleReady = false;
+    macroSampleReady = macroSampleSent = false;
     if (requested && !macroCount) {
         macroCount = loadInputMacro();
         if (macroCount) {
@@ -686,14 +686,24 @@ void beginReplayFrame(void* renderer)
         const NLCharacterInputFrame* saved = replayInput();
         if (saved || macroSampleReady) {
             NLGameClientController* controller = replayController;
-            if (controller->publishedInput != &controller->input) {
-                // A fixed step can run without a render sample. Publish through the normal collector.
-                ((void (*)(NLGameClientController*, uint32_t))(image + 0x24CF50))(controller, controller->input.frameIndex);
+            const bool sendMacro = !saved && !macroSampleSent;
+            if (controller->publishedInput != &controller->input ||
+                (sendMacro && controller->input.inputIndex == macroSentInput)) {
+                callStateMethod(0x24CF50, controller, controller->input.frameIndex);
             }
-            if (saved)
+            if (saved) {
                 applyReplayInput(&controller->input, saved);
-            else
+            } else {
                 applyMacroInput(&controller->input);
+                if (sendMacro) {
+                    // The native frame sends once before the client's fixed-step loop.
+                    // Send a separate command for each additional macro step.
+                    NLGameClient* client = controller->base.session->client;
+                    auto* packet = (NLStream*)((Byte*)client + 0x3C8); // GameSessionManager's input stream
+                    callStateMethod(0x24D1A0, controller, packet);
+                    callStateMethod(0x433620, client->transport, packet);
+                }
+            }
         }
         if (replayMode == replayRecord)
             recordReplayTick(replayController->input, avatar);
@@ -711,8 +721,11 @@ bool serializeReplayInput(NLCharacterInputFrame* frame, NLStream* data)
             updateInputMacro(true);
         if (const NLCharacterInputFrame* saved = replayInput())
             applyReplayInput(frame, saved);
-        else if (localGuest && macroSampleReady)
+        else if (localGuest && macroSampleReady) {
             applyMacroInput(frame);
+            macroSampleSent = true;
+            macroSentInput = frame->inputIndex;
+        }
         sampleLaunchInput(*frame);
     }
     return serializeInput(frame, data);
