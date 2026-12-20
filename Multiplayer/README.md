@@ -12,7 +12,7 @@ Use the 64-bit DX11 release `0.0.269.9979` on both PCs. The launcher checks the 
    msbuild .\Multiplayer\ControlMultiplayer.vcxproj /p:Configuration=Release /p:Platform=x64
    ```
 
-2. With the CSRM `xinput1_4.dll` loader in each game directory, copy the same `Multiplayer\bin\x64\Release\ControlMultiplayer.dll` into each `plugins` folder. Both copies load the second player from their own packaged assets. The plugin uses the game's own server; `Server.exe` is not needed.
+2. The build writes to `D:\games\Control\plugins\ControlMultiplayer.dll` by default. With the CSRM `xinput1_4.dll` loader in each game directory, use the same DLL in both `plugins` folders. Both copies load the second player from their own packaged assets. The plugin uses the game's own server; `Server.exe` is not needed.
 
 3. On the host, pass the host PC's LAN IPv4 address. The native server listens on UDP `10000` on all local IPv4 interfaces. On the guest, pass the **same host address**. For example:
 
@@ -45,6 +45,23 @@ Entered ClientStateInGame | local slot: 1 | local avatar: present | ID: b95cabe0
 ```
 
 The two Jesses start about 1.3 metres apart. On one PC, focus either window and use the normal movement and jump controls (**WASD**, **Space** by default). The other window continues simulating. The CSRM menu starts hidden; **Home** toggles it in the focused window. Exit the game and run the launcher again to retry or change roles.
+
+## Tick-based keyboard macros
+
+Put `ControlMacro.txt` in the game directory (normally `D:\games\Control`) and press **B** during LAN gameplay. The host or guest can run a macro for their own character. The file is read on each new run, so you can edit it without restarting the game.
+
+```text
+1: W u
+2: W d
+2: Q u // Uses your current Q binding
+3: Q d
+6: Space u
+7: Space d
+```
+
+`d` holds a key and `u` releases it. Tick `1` is the first local 30 Hz gameplay tick that handles the press. If that tick is 1406, both `2:` commands run at 1407, `3:` runs at 1408, and `7:` runs at 1412. List commands in tick order; commands with the same tick run in file order. Keys stay held across gaps, and any remaining macro-held keys are released on the tick after the last command.
+
+Key names are case-insensitive. Use letters, digits, `Space`, `Shift`, `Ctrl`, `Alt`, `Tab`, `Enter`, `Backspace`, `Escape`, or `Up`/`Down`/`Left`/`Right`. Blank lines and `//` comments are allowed. A second **B** press during playback is ignored. File errors are reported in the LAN log.
 
 ## Verification and limits
 
