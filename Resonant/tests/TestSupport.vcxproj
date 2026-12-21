@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{168C2FC2-A2C7-4698-BD61-64EB04C3D9E0}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="Tests.props" />
+  </ImportGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>_HAS_EXCEPTIONS=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <FxCompile Include="..\src\wire_vs.hlsl"><ShaderType>Vertex</ShaderType></FxCompile>
+    <FxCompile Include="..\src\wire_ps.hlsl"><ShaderType>Pixel</ShaderType></FxCompile>
+    <ClCompile Include="..\src\browse.cpp" />
+    <ClCompile Include="..\src\collision.cpp" />
+    <ClCompile Include="..\src\dxgi.cpp" />
+    <ClCompile Include="..\src\gameplay.cpp" />
+    <ClCompile Include="..\src\input_trace.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='Release'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\src\overlay.cpp" />
+    <ClCompile Include="..\src\panels.cpp" />
+    <ClCompile Include="..\src\player.cpp" />
+    <ClCompile Include="..\src\renderer.cpp" />
+    <ClCompile Include="..\src\world.cpp" />
+    <ClCompile Include="..\third_party\imgui-1.91.9b\imgui.cpp" />
+    <ClCompile Include="..\third_party\imgui-1.91.9b\imgui_draw.cpp" />
+    <ClCompile Include="..\third_party\imgui-1.91.9b\imgui_tables.cpp" />
+    <ClCompile Include="..\third_party\imgui-1.91.9b\imgui_widgets.cpp" />
+    <ClCompile Include="..\third_party\imgui-1.91.9b\backends\imgui_impl_dx12.cpp" />
+    <ClCompile Include="..\third_party\safetyhook\safetyhook.cpp" />
+    <ClCompile Include="..\third_party\safetyhook\Zydis.c" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

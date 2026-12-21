@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{4C412771-3F8C-4FAA-9C5B-428F30BA47CC}</ProjectGuid>
+    <RootNamespace>Resonant</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="Resonant.props" />
+  </ImportGroup>
+  <PropertyGroup>
+    <TargetName>xinput1_4</TargetName>
+    <LocalDebuggerCommand>$(GameDir)CONTROLResonant.exe</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$(GameDir)</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>_HAS_EXCEPTIONS=0;RESONANT_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <Link>
+      <ModuleDefinitionFile>$(ProjectDir)xinput1_4.def</ModuleDefinitionFile>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;TD_INPUT_LOG=L&quot;$(OutDir.Replace('\','/'))input.log&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <SupportJustMyCode>false</SupportJustMyCode>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\browse.cpp" />
+    <ClCompile Include="src\collision.cpp" />
+    <ClCompile Include="src\dxgi.cpp" />
+    <ClCompile Include="src\gameplay.cpp" />
+    <ClCompile Include="src\input_trace.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='Release'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="src\overlay.cpp" />
+    <ClCompile Include="src\panels.cpp" />
+    <ClCompile Include="src\player.cpp" />
+    <ClCompile Include="src\plugin.cpp" />
+    <ClCompile Include="src\renderer.cpp" />
+    <ClCompile Include="src\resonant_imgui.cpp" />
+    <ClCompile Include="src\world.cpp" />
+    <ClCompile Include="src\dllmain.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="third_party\imgui-1.91.9b\imgui.cpp" />
+    <ClCompile Include="third_party\imgui-1.91.9b\imgui_draw.cpp" />
+    <ClCompile Include="third_party\imgui-1.91.9b\imgui_tables.cpp" />
+    <ClCompile Include="third_party\imgui-1.91.9b\imgui_widgets.cpp" />
+    <ClCompile Include="third_party\imgui-1.91.9b\backends\imgui_impl_dx12.cpp" />
+    <ClCompile Include="third_party\safetyhook\safetyhook.cpp" />
+    <ClCompile Include="third_party\safetyhook\Zydis.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="includes\browse.h" />
+    <ClInclude Include="includes\collision.h" />
+    <ClInclude Include="includes\dxgi.h" />
+    <ClInclude Include="includes\gameplay.h" />
+    <ClInclude Include="includes\geometry.h" />
+    <ClInclude Include="includes\imgui_config.h" />
+    <ClInclude Include="includes\input_trace.h" />
+    <ClInclude Include="includes\luau.h" />
+    <ClInclude Include="includes\menu_cursor.h" />
+    <ClInclude Include="includes\menu_input.h" />
+    <ClInclude Include="includes\overlay.h" />
+    <ClInclude Include="includes\panels.h" />
+    <ClInclude Include="includes\player.h" />
+    <ClInclude Include="includes\renderer.h" />
+    <ClInclude Include="includes\resonant_imgui.h" />
+    <ClInclude Include="includes\runtime.h" />
+    <ClInclude Include="includes\sync.h" />
+    <ClInclude Include="includes\world_internal.h" />
+    <ClInclude Include="includes\collision_internal.h" />
+    <ClInclude Include="includes\resonant_imgui_internal.h" />
+    <ClInclude Include="includes\world.h" />
+    <ClInclude Include="includes\main.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="src\wire_vs.hlsl"><ShaderType>Vertex</ShaderType></FxCompile>
+    <FxCompile Include="src\wire_ps.hlsl"><ShaderType>Pixel</ShaderType></FxCompile>
+    <MASM Include="src\xinput.asm" />
+    <None Include="xinput1_4.def" />
+    <None Include="README.md" />
+    <None Include="Resonant.props" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+  </ImportGroup>
+  <Target Name="InstallGameDll" AfterTargets="Build;Rebuild" Condition="'$(TargetDir)' != '$(GameDir)'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)" />
+  </Target>
+</Project>

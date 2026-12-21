@@ -1,0 +1,35 @@
+ptrToMenuState -> state -> state+0x30
+create sig to get it for different game binaries
+
+rdi register has string to quest name and description
+rdi + 0x10 quest string
+
+1421E16CF add
+1421E175B remove
+
+add:
+.text:00000001421E16B4                 mov     [rdi+9Ch], dx
+.text:00000001421E16BB                 mov     rcx, [rbp+120]
+.text:00000001421E16BF                 add     rcx, 30h ; '0'
+.text:00000001421E16C3                 lea     r8, [rsp+48]
+.text:00000001421E16C8                 lea     rdx, [rbp-24]
+.text:00000001421E16CC                 vzeroupper
+.text:00000001421E16CF                 call    sub_1421E3540
+
+remove:
+.text:00000001421E1743                 mov     rcx, [rbp+60h+arg_8]
+.text:00000001421E1747                 add     rcx, 30h ; '0'
+.text:00000001421E174B                 mov     rax, [r15+rsi*8+10h]
+.text:00000001421E1750                 mov     [rbp+70h], rax
+.text:00000001421E1754                 lea     rdx, [rbp+70h]
+.text:00000001421E1758                 vzeroupper
+.text:00000001421E175B                 call    sub_1421EE9A0 
+
+in a cutscene
+14184A808
+
+0x2918F3506149009C
+689501008
+1632174236
+
+

@@ -1,0 +1,10 @@
+.vs/
+x64/
+*.vcxproj.user
+*.suo
+*.ppm
+*.i64
+*.id[012]
+*.nam
+*.til
+*.$$$
