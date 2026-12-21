@@ -1,5 +1,6 @@
 Don't modify the README.md file
 Put stuff you need to remember into AGENTS_NOTES.md
+If you need to reverse something read REVERSE.md
 
 Write minimal, C-like C++ that a C programmer could read. Don't add complexity the code doesn't need.
 
