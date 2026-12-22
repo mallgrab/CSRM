@@ -265,9 +265,23 @@ static void fightStatus(Survey* survey, PlayerStats& player)
     ImGui::Text("IN COMBAT    /    %u encounters    /    %u left", count, remaining);
 }
 
+static void encounterLocation(char* type, Vec3 position, PlayerStats& player, char* path)
+{
+    ImGui::TextDisabled("%s   %.1f, %.1f, %.1f", type, position.x, position.y, position.z);
+
+    if (*path)
+        ImGui::SetItemTooltip("%s", path);
+
+    if (player.hasPosition)
+    {
+        ImGui::SameLine();
+        ImGui::Text("%.0f m", (position - player.position).length());
+    }
+}
+
 void combatControls(Options& settings, Survey* survey, PlayerStats& player)
 {
-    toggle("Enemy spawn points", settings.spawns, "Ctrl+E");
+    toggle("Encounter locations", settings.encounters, "Ctrl+E");
     toggle("Fight status and wave counters", settings.fight, "Ctrl+F");
 
     int32_t range = (int32_t)settings.range;
@@ -280,11 +294,11 @@ void combatControls(Options& settings, Survey* survey, PlayerStats& player)
             "300 m\0"))
         settings.range = range;
 
-    if (!settings.fight)
-        return;
-
-    ImGui::Separator();
-    fightStatus(survey, player);
+    if (settings.fight)
+    {
+        ImGui::Separator();
+        fightStatus(survey, player);
+    }
 
     ImGui::SeparatorText("Loaded encounters");
 
@@ -294,31 +308,36 @@ void combatControls(Options& settings, Survey* survey, PlayerStats& player)
         return;
     }
 
-    ImGui::TextDisabled("Spawn points: %u   /   Wave counters: %u", survey->spawnCount, survey->encounterCount);
+    ImGui::TextDisabled("Encounters: %u   /   Entry triggers: %u", survey->encounterCount, survey->startCount);
+    ImGui::TextDisabled("Red: site   /   Amber: enter   (X, Y, Z)");
 
-    if (ImGui::BeginTable("encounters", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    for (uint32_t i = 0; i < survey->encounterCount; i++)
     {
-        ImGui::TableSetupColumn("Encounter", ImGuiTableColumnFlags_WidthStretch, 1.f);
-        ImGui::TableSetupColumn("Wave", ImGuiTableColumnFlags_WidthFixed, 72 * scale());
-        ImGui::TableSetupColumn("Left", ImGuiTableColumnFlags_WidthFixed, 46 * scale());
-        ImGui::TableHeadersRow();
+        Encounter& fight = survey->encounters[i];
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", fight.name);
 
-        for (uint32_t i = 0; i < survey->encounterCount; i++)
+        if (*fight.path)
+            ImGui::SetItemTooltip("%s", fight.path);
+
+        if (fight.hasPosition)
+            encounterLocation("Site", fight.position, player, fight.path);
+        else if (!fight.startCount)
+            ImGui::TextDisabled("Location unavailable");
+
+        for (uint32_t j = 0; j < fight.startCount; j++)
         {
-            Encounter& fight = survey->encounters[i];
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(fight.name);
+            EncounterStart& start = survey->starts[fight.firstStart + j];
+            char* type = "Enter";
 
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", fight.name);
+            if (start.hidden)
+                type = "Hidden";
 
-            ImGui::TableNextColumn();
-            ImGui::Text("%u / %u", fight.wave, fight.waves);
-            ImGui::TableNextColumn();
-            ImGui::Text("%u", fight.remaining);
+            encounterLocation(type, start.position, player, start.path);
         }
 
-        ImGui::EndTable();
+        if (settings.fight && fight.wave)
+            ImGui::Text("Wave %u / %u   /   %u left", fight.wave, fight.waves, fight.remaining);
     }
 }
 

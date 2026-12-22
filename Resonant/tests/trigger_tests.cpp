@@ -501,6 +501,40 @@ void snapshot() {
     require(std::string_view(shortName(t.links[0].script))=="damaging_surface" && t.hazard == Hazard::toxicSurface &&
             std::string_view(shortName(t.links[0].ownerName))=="Controller", "script and owner resolution");
 
+    // A controller listens to two events on one idle encounter and one
+    // trigger_enter. Its trigger's rotated box center differs from its origin.
+    WorldData* testWorld = (WorldData*)img.ptr(world);
+    Key encounterKeys[] = {encounterKey};
+    uint32_t encounterOffsets[] = {0x100};
+    Entity fight = 0x700000004;
+    testWorld->registry->groupCount = 4;
+    testWorld->bases[3] = img.ptr(0x73000);
+    testWorld->rows[3] = 1;
+    testWorld->descriptors[3] = {nullptr, encounterKeys, encounterOffsets, 0, 1};
+    img.put(0x73010, fight);
+    Handler* handlers = (Handler*)img.ptr(0x6000);
+    Handler saved[] = {handlers[1], handlers[2]};
+    handlers[1] = {1, 7, 0, 0, fight, owner};
+    handlers[2] = {2, 7, 0, 0, fight, owner};
+    img.text(0x83028, 0x84000, "scripts/start_encounter_from_trigger.binlua");
+    CaptureFlags markers{false, false, true, false};
+    capture(current, layout, markers);
+    Survey& sites = current.survey;
+    require(!current.triggerCount && sites.encounterCount == 1 && !sites.encounters[0].hasPosition &&
+        sites.encounters[0].startCount == 1 && sites.startCount == 1, "entry links with F6 and counters off");
+    require(sites.starts[0].trigger == trigger && sites.starts[0].hidden &&
+        (sites.starts[0].position - Vec3{10,0,4}).length() < 0.001f, "wrong encounter activation volume");
+    handlers[0].owner = owner - (1ull << 32);
+    capture(current, layout, markers);
+    require(!sites.startCount, "entry from a recycled controller");
+    handlers[0].owner = owner;
+    img.text(0x83028, 0x84000, "scripts/damaging_surface.binlua");
+    capture(current, layout, markers);
+    require(!sites.startCount, "unrelated controller classified as an encounter start");
+    handlers[1] = saved[0];
+    handlers[2] = saved[1];
+    testWorld->registry->groupCount = 3;
+
     Camera camera;
     CaptureFlags flags{true, false, false, false, &camera, 1.5f, false};
     capture(current, layout, flags);
@@ -632,9 +666,9 @@ void survey() {
     img.put(world+0x10448,2u);
     img.put(desc+8,img.ptr(0x5000ull));
     img.put(desc+16,img.ptr(0x5100ull));
-    img.put(desc+28,5u);
-    img.put(0x5000,std::array<unsigned,5>{0x79B14CE7,0x7C255FB2,0x6CFBB2A9,0x7087A9B2,0x0BCA075D});
-    img.put(0x5100,std::array<unsigned,5>{0x100,0x200,0x300,0x400,0x800});
+    img.put(desc+28,4u);
+    img.put(0x5000,std::array<unsigned,4>{0x79B14CE7,0x6CFBB2A9,0x7087A9B2,0x0BCA075D});
+    img.put(0x5100,std::array<unsigned,4>{0x100,0x300,0x400,0x800});
     img.put(base+16,first);
     img.put(base+24,second);
     img.put(base+0x108,std::uint8_t(1));
@@ -667,7 +701,7 @@ void survey() {
     Survey& data = current.survey;
     CaptureFlags flags{false, true, true, true};
     capture(current, layout, flags);
-    require(!current.hasTriggers && !current.triggerCount && data.jumpCount == 2 && data.spawnCount == 2,
+    require(!current.hasTriggers && !current.triggerCount && data.jumpCount == 2 && data.encounterCount == 2,
         "survey with F6 off");
     auto& point=data.jumps[0];
     require(point.name==name && point.development && point.hasPosition && point.position.y==5 && point.matches("UPPER",1) &&
@@ -675,16 +709,24 @@ void survey() {
     require(data.jumps[1].startup && std::string_view(data.jumps[1].name)=="jp_home" && !data.jumps[1].matches("",1),
             "inline jump string and startup flag");
     require(liveJump(img.ptr(world),second) && !liveJump(img.ptr(world),second-(1ull<<32)),"stale destination");
-    require(data.spawns[1].position.z==6 && std::string_view(data.spawns[1].name)=="Cell","spawn transforms");
-    require(data.encounterCount==1 && data.encounters[0].remaining==8 &&
+    require(data.encounters[0].hasPosition && data.encounters[0].position.z == 6 &&
+        !strcmp(data.encounters[0].name, "Cell") && !strcmp(data.encounters[0].path, "world/UpperFloor/Cell"),
+        "encounter location lost when sorting by remaining enemies");
+    require(data.encounters[1].hasPosition && data.encounters[1].position.x == 1 && !data.encounters[1].wave,
+        "idle encounter missing before the first wave");
+    require(data.encounters[0].remaining==8 &&
             data.encounters[0].wave==3 && data.encounters[0].waves==5,"wave counters");
     img.put(fight+40,UINT32_MAX);
     img.put(dev+16,UINT32_MAX);
     capture(current, layout, flags);
-    require(!liveJump(img.ptr(world),second) && data.encounterCount==0,"broken name or counter accepted");
+    require(!liveJump(img.ptr(world),second) && data.encounterCount == 2 && !data.encounters[0].wave &&
+        !data.encounters[1].wave, "invalid counters leaked into the location survey");
+    img.put(base+0x320, Pose{{},0,{4,5,6}});
+    capture(current, layout, {false, false, true, false});
+    require(!data.encounters[1].hasPosition && !data.encounters[1].remaining, "invalid encounter transform");
     img.put(0x2008,0ull);
     capture(current, layout, flags);
-    require(data.jumpCount==0 && data.spawnCount==0,"stale world survey");
+    require(!data.jumpCount && !data.encounterCount && !data.startCount,"stale world survey");
 }
 } // namespace
 

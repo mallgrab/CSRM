@@ -94,7 +94,7 @@ Snapshot::~Snapshot()
 Survey::~Survey()
 {
     free(jumps);
-    free(spawns);
+    free(starts);
     free(encounters);
 }
 
@@ -102,7 +102,7 @@ void Survey::reset()
 {
     world = 0;
     jumpCount = 0;
-    spawnCount = 0;
+    startCount = 0;
     encounterCount = 0;
     names.reset();
 }
@@ -215,6 +215,7 @@ Handlers::~Handlers()
 {
     free(records);
     free(heads);
+    free(enterHeads);
 }
 
 int32_t Handlers::first(Entity source)
@@ -393,7 +394,7 @@ static Hazard linkedHazard(Key event, char* name, bool hint)
     return Hazard::none;
 }
 
-static bool collectHandlers(WorldData* world, Handlers& result)
+static bool collectHandlers(WorldData* world, Handlers& result, bool encounters)
 {
     uint32_t count = world->environmentCount;
     Key* keys = world->environmentKeys;
@@ -434,11 +435,15 @@ static bool collectHandlers(WorldData* world, Handlers& result)
 
         result.records = (Handler*)realloc(result.records, result.capacity * sizeof(Handler));
         result.heads = (int32_t*)realloc(result.heads, result.capacity * sizeof(int32_t));
+        result.enterHeads = (int32_t*)realloc(result.enterHeads, result.capacity * sizeof(int32_t));
     }
 
     result.count = active.count;
     memcpy(result.records, (void*)active.data, result.count * sizeof(Handler));
     memset(result.heads, -1, result.count * sizeof(int32_t));
+
+    if (encounters)
+        memset(result.enterHeads, -1, result.count * sizeof(int32_t));
 
     uint32_t* removed = (uint32_t*)holes.data;
 
@@ -460,6 +465,13 @@ static bool collectHandlers(WorldData* world, Handlers& result)
         int32_t& head = result.heads[(uint32_t)handler.source % result.count];
         handler.nextSource = head;
         head = i;
+
+        if (encounters && handler.event == enterEvent)
+        {
+            int32_t& enter = result.enterHeads[(uint32_t)handler.owner % result.count];
+            handler.nextOwner = enter;
+            enter = i;
+        }
     }
 
     return true;
@@ -544,7 +556,7 @@ static char* jumpName(JumpComponent& row, Names& names)
     return names.store(address, size);
 }
 
-static bool encounter(EncounterComponent& data, Encounter& fight)
+static bool waveCounters(EncounterComponent& data, Encounter& fight)
 {
     fight.waves = data.waves;
 
@@ -584,31 +596,20 @@ static void surveyGroup(Group& group, CaptureFlags flags, Survey& out)
     if (flags.jumps)
         jumps = (JumpComponent*)group.column(jumpKey);
 
-    if (flags.fights)
+    if (flags.encounters || flags.fights)
         fights = (EncounterComponent*)group.column(encounterKey);
 
-    bool spawns = flags.spawns && group.column(spawnKey);
-
-    if (!jumps && !spawns && !fights)
+    if (!jumps && !fights)
         return;
 
     Entity* entities = (Entity*)(group.base + groupEntitiesOffset);
     Pose* poses = (Pose*)group.column(transformKey);
-    GameString* names = nullptr;
-
-    if (flags.jumps || flags.fights)
-        names = (GameString*)group.column(nameKey);
+    GameString* names = (GameString*)group.column(nameKey);
 
     if (jumps && out.jumpCount + group.rows > out.jumpCapacity)
     {
         out.jumpCapacity = out.jumpCount * 2 + group.rows;
         out.jumps = (JumpPoint*)realloc(out.jumps, out.jumpCapacity * sizeof(JumpPoint));
-    }
-
-    if (spawns && out.spawnCount + group.rows > out.spawnCapacity)
-    {
-        out.spawnCapacity = out.spawnCount * 2 + group.rows;
-        out.spawns = (SpawnPoint*)realloc(out.spawns, out.spawnCapacity * sizeof(SpawnPoint));
     }
 
     if (fights && out.encounterCount + group.rows > out.encounterCapacity)
@@ -655,18 +656,21 @@ static void surveyGroup(Group& group, CaptureFlags flags, Survey& out)
                 }
         }
 
-        if (spawns && positioned)
-            out.spawns[out.spawnCount++] = {poses[i].position, shortName(path)};
-
         if (fights)
         {
             Encounter fight;
 
-            if (!encounter(fights[i], fight))
-                continue;
+            // Idle encounters can have no current wave until combat starts.
+            if (flags.fights && !waveCounters(fights[i], fight))
+                fight = {};
 
             fight.handle = entity;
+            fight.path = path;
             fight.name = shortName(path);
+            fight.hasPosition = positioned;
+
+            if (positioned)
+                fight.position = poses[i].position;
 
             if (!*fight.name)
             {
@@ -676,6 +680,83 @@ static void surveyGroup(Group& group, CaptureFlags flags, Survey& out)
             }
 
             out.encounters[out.encounterCount++] = fight;
+        }
+    }
+}
+
+static void addStart(Survey& survey, Encounter& fight, Entity trigger)
+{
+    for (uint32_t i = fight.firstStart; i < survey.startCount; i++)
+        if (survey.starts[i].trigger == trigger)
+            return;
+
+    Pose* pose = (Pose*)component(survey.world, trigger, transformKey, sizeof(Pose));
+
+    if (!pose || !pose->valid())
+        return;
+
+    EncounterStart start;
+    start.trigger = trigger;
+    start.position = pose->position;
+    CollisionTemplate* collision = (CollisionTemplate*)component(survey.world, trigger, shapeKey, sizeof(CollisionTemplate));
+
+    if (collision && collision->shape && collision->shape->bounds.valid())
+        start.position = Box::from(*pose, collision->shape->bounds).center;
+
+    GameString* name = (GameString*)component(survey.world, trigger, nameKey, sizeof(GameString));
+
+    if (name)
+        start.path = survey.names.store(name->data, name->length);
+
+    uint32_t* hidden = (uint32_t*)component(survey.world, trigger, hideKey, sizeof(uint32_t));
+    start.hidden = hidden && *hidden;
+
+    if (survey.startCount == survey.startCapacity)
+    {
+        survey.startCapacity = survey.startCapacity * 2 + 8;
+        survey.starts = (EncounterStart*)realloc(survey.starts, survey.startCapacity * sizeof(EncounterStart));
+    }
+
+    survey.starts[survey.startCount++] = start;
+    fight.startCount++;
+}
+
+// This controller listens to combat start/end on one encounter and enter on
+// its activation volume. Other scripts can control several unrelated fights.
+static void encounterStarts(Survey& survey, Handlers& handlers)
+{
+    static Names scratch;
+
+    for (uint32_t i = 0; i < survey.encounterCount; i++)
+    {
+        Encounter& fight = survey.encounters[i];
+        fight.firstStart = survey.startCount;
+
+        for (int32_t j = handlers.first(fight.handle); j >= 0; j = handlers.records[j].nextSource)
+        {
+            Handler& listener = handlers.records[j];
+
+            if (listener.source != fight.handle || listener.event == enterEvent)
+                continue;
+
+            int32_t first = handlers.enterHeads[(uint32_t)listener.owner % handlers.count];
+
+            if (first < 0)
+                continue;
+
+            Address script = component(survey.world, listener.owner, scriptKey, sizeof(ScriptComponent));
+            scratch.reset();
+
+            if (!script || strcmp(shortName(scriptPath(script, scratch)), "start_encounter_from_trigger"))
+                continue;
+
+            for (int32_t k = first; k >= 0; k = handlers.records[k].nextOwner)
+            {
+                Handler& enter = handlers.records[k];
+
+                if (enter.owner == listener.owner)
+                    addStart(survey, fight, enter.source);
+            }
         }
     }
 }
@@ -1017,7 +1098,7 @@ void capture(Snapshot& result, Layout& layout, CaptureFlags flags)
 
     Survey* survey = nullptr;
 
-    if (flags.spawns || flags.jumps || flags.fights)
+    if (flags.encounters || flags.jumps || flags.fights)
         survey = &result.survey;
 
     if (!flags.triggers && !survey)
@@ -1078,7 +1159,8 @@ void capture(Snapshot& result, Layout& layout, CaptureFlags flags)
     uint64_t slots = data->slotCount;
     static Handlers handlers;
     handlers.count = 0;
-    result.eventsAvailable = (flags.triggers || flags.jumps) && collectHandlers(data, handlers);
+    result.eventsAvailable = (flags.triggers || flags.jumps || flags.encounters) &&
+        collectHandlers(data, handlers, flags.encounters);
 
     uint32_t linkCount = 0;
 
@@ -1294,10 +1376,13 @@ void capture(Snapshot& result, Layout& layout, CaptureFlags flags)
         if (survey->jumpCount > 1)
             qsort(survey->jumps, survey->jumpCount, sizeof(JumpPoint), compareJumps);
 
-        if (survey->encounterCount > 1)
+        if (flags.fights && survey->encounterCount > 1)
             qsort(survey->encounters, survey->encounterCount, sizeof(Encounter), compareEncounters);
 
         survey->world = world;
+
+        if (flags.encounters && handlers.count)
+            encounterStarts(*survey, handlers);
     }
 
     if (layout.world() != world)

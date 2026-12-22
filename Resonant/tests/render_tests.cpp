@@ -189,7 +189,7 @@ void render(bool save) {
     auto survey = std::make_shared<Survey>();
     survey->world=1;
     survey->jumps=(JumpPoint*)malloc(9*sizeof(JumpPoint));
-    survey->spawns=(SpawnPoint*)malloc(sizeof(SpawnPoint));
+    survey->starts=(EncounterStart*)malloc(sizeof(EncounterStart));
     survey->encounters=(Encounter*)malloc(sizeof(Encounter));
     for (const char* name : {"wsg_jp_debug_dq_s1p1_wake_up_010_start","wsg_jp_debug_dq_s1p1_wake_up_020_dylan_cell",
                               "wsg_jp_debug_dq_s1p1_wake_up_030_executive_hub","jp_debug_ELEVATOR_TEST",
@@ -198,8 +198,8 @@ void render(bool save) {
         const auto i=size_t(survey->jumpCount);
         survey->jumps[survey->jumpCount++]={i+1,(char*)name,"",Vec3{24.5f,8,-56.3f},i<4,i==8,i<7,i<3,true};
     }
-    survey->spawns[survey->spawnCount++]={{-4,0,9},"Hall"};
-    survey->encounters[survey->encounterCount++]={17,"Gallery",2,4,6};
+    survey->starts[survey->startCount++]={18,{-5.5f,3.3f,9},"World/Hall/Entrance"};
+    survey->encounters[survey->encounterCount++]={17,"Gallery",2,4,6,"World/Hall/Gallery",{-4,0,9},true,0,1};
     PlayerStats player{1,Vec3{0,1.65f,0},true,{6,7.25f},"combat",3};
 
     ComPtr<ID3D12Resource> output;
@@ -225,6 +225,9 @@ void render(bool save) {
                                ToolPage::warp,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers};
     for (size_t pass = 0; pass < std::size(pages); ++pass) {
         Options settings;
+        settings.encounters = pass != 4;
+        survey->starts[0].hidden = pass == 5 || pass == 6;
+        settings.showHidden = pass == 6;
         if (pass == 0 || pass >= 4) settings.enabled = true;
         if (pass == 6 || pass == 8)
             settings.details = false;
@@ -297,7 +300,7 @@ void render(bool save) {
             continue;
         }
 
-        unsigned mint{}, red{}, blue{}, backgroundPixels{}, panelText{}, tint{}, readout{}, spawn{};
+        unsigned mint{}, red{}, blue{}, backgroundPixels{}, panelText{}, tint{}, readout{}, site{}, entry{};
         unsigned corner{}, detail{}, centerPixels{}, speedPixels{}, indicator{}, left=width, right=0;
         std::ofstream file;
         if (save) {
@@ -331,7 +334,8 @@ void render(bool save) {
                     right=std::max(right,x);
                 }
             }
-            if (x>344 && x<368 && y>445 && y<479) spawn += p[0]>200 && p[1]<95;
+            if (x>344 && x<368 && y>445 && y<479) site += p[0]>200 && p[1]<95;
+            if (x>238 && x<260 && y>212 && y<245) entry += p[0]>215 && p[1]>160 && p[2]<130;
             if (y < 210 || y >= 550) continue;
             mint += p[1] > 170 && p[0] < 100;
             red += p[0] > 155 && p[1] < 130;
@@ -349,8 +353,10 @@ void render(bool save) {
             throw std::runtime_error("Expected three trigger colors");
         if (pass == 1 && (mint || red || blue)) throw std::runtime_error("Triggers visible by default");
         if (pass == 2 && red < 50) throw std::runtime_error("Missing collision-only clipped edge");
-        if (pass==3 && (spawn<45 || readout<100 || centerPixels || speedPixels>2500 || std::abs(int(left+right)-int(width))>6))
-            throw std::runtime_error("Expected spawn marker and bottom-center, unboxed speed readings");
+        if (pass==3 && (site<45 || entry<45 || readout<100 || centerPixels || speedPixels>2500 || std::abs(int(left+right)-int(width))>6))
+            throw std::runtime_error("Expected encounter and entry markers with bottom-center speed readings");
+        if ((pass == 4 && (site || entry)) || (pass == 5 && entry) || (pass == 6 && entry < 45))
+            throw std::runtime_error("Encounter marker or hidden entry toggle ignored");
     }
 }
 } // namespace

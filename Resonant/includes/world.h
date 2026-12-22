@@ -136,10 +136,12 @@ struct JumpPoint
     bool matches(char* search, int32_t filter);
 };
 
-struct SpawnPoint
+struct EncounterStart
 {
+    Entity trigger{};
     Vec3 position;
-    char* name = "";
+    char* path = "";
+    bool hidden{};
 };
 
 struct Encounter
@@ -149,6 +151,11 @@ struct Encounter
     uint32_t wave{};
     uint32_t waves{};
     uint32_t remaining{};
+    char* path = "";
+    Vec3 position;
+    bool hasPosition{};
+    uint32_t firstStart{};
+    uint32_t startCount{};
 };
 
 struct Survey
@@ -156,13 +163,13 @@ struct Survey
     Address world{};
     Names names;
     JumpPoint* jumps{};
-    SpawnPoint* spawns{};
+    EncounterStart* starts{};
     Encounter* encounters{};
     uint32_t jumpCount{};
-    uint32_t spawnCount{};
+    uint32_t startCount{};
     uint32_t encounterCount{};
     uint32_t jumpCapacity{};
-    uint32_t spawnCapacity{};
+    uint32_t startCapacity{};
     uint32_t encounterCapacity{};
 
     void reset();
@@ -173,7 +180,7 @@ struct CaptureFlags
 {
     bool triggers{true};
     bool jumps{};
-    bool spawns{};
+    bool encounters{};
     bool fights{};
     Camera* camera{};
     float range{};

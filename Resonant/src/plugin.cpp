@@ -148,7 +148,7 @@ static void draw(Renderer& renderer, ID3D12CommandQueue* queue, ID3D12Resource* 
         frame.player = {};
 
     if (!hasCamera)
-        options.spawns = false;
+        options.encounters = false;
 
     if (!snapshot || !snapshot->hasTriggers || !hasCamera)
         options.enabled = false;

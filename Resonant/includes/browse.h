@@ -20,7 +20,7 @@ struct Options
     bool selectedOnly{};
     bool collision{};
     bool details{true};
-    bool spawns{true};
+    bool encounters{true};
     bool fight{true};
     bool speed2D{true};
     bool speed3D{true};
@@ -32,7 +32,7 @@ struct Options
 
     bool hud()
     {
-        return enabled || collision || spawns || speed2D || speed3D;
+        return enabled || collision || encounters || speed2D || speed3D;
     }
 };
 

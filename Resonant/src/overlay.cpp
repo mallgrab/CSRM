@@ -128,55 +128,85 @@ uint32_t buildWires(Wire* wires, OverlayFrame& frame, Camera& camera, Options& o
     return lines + boxes * 12;
 }
 
-void Hud::spawns(Survey& survey)
+void Hud::encounterMarker(Vec3 position, char* name, bool start, uint32_t& labeled)
+{
+    float distance = (position - camera.position()).length();
+
+    if (distance > ranges[options.range])
+        return;
+
+    Clip projected = camera.project(position);
+
+    if (!projected.visible())
+        return;
+
+    ImVec2 point = screen(projected);
+    float unit = scale;
+    float leftPos = point.x;
+    float topPos = point.y - 19 * unit;
+
+    if (overlaps({leftPos - 8 * unit, topPos - 8 * unit, leftPos + 8 * unit, point.y}))
+        return;
+
+    uint32_t tint = hudRed;
+    char* kind = "ENCOUNTER";
+
+    if (start)
+    {
+        tint = hudAmber;
+        kind = "ENTER";
+    }
+
+    draw->AddLine({leftPos, topPos}, {leftPos, point.y}, color(tint), 2 * unit);
+    draw->AddCircleFilled(point, 2 * unit, color(hudWhite));
+    draw->AddQuadFilled({leftPos, topPos - 9 * unit}, {leftPos + 9 * unit, topPos}, {leftPos, topPos + 9 * unit},
+        {leftPos - 9 * unit, topPos}, color(hudPanel));
+    draw->AddQuadFilled({leftPos, topPos - 7 * unit}, {leftPos + 7 * unit, topPos}, {leftPos, topPos + 7 * unit},
+        {leftPos - 7 * unit, topPos}, color(tint));
+    draw->AddTriangleFilled({leftPos - 3 * unit, topPos - 2 * unit}, {leftPos + 3 * unit, topPos - 2 * unit},
+        {leftPos, topPos + 3 * unit}, color(hudWhite));
+
+    if (labeled >= maxEncounterLabels)
+        return;
+
+    Label label = formatLabel("%s   %.0f m   /   %s", kind, distance, name);
+    float width = fminf(310 * unit, 12 * unit + measure(label.text, 14));
+    float left = leftPos + 12 * unit;
+    Rect rect{left, topPos - 11 * unit, left + width, topPos + 11 * unit};
+
+    if (rect.right > screenWidth - 6 || overlaps(rect))
+    {
+        rect.right = leftPos - 12 * unit;
+        rect.left = rect.right - width;
+    }
+
+    if (rect.left < 6 || rect.top < 6 || overlaps(rect))
+        return;
+
+    fill(rect);
+    text(rect.left + 6 * unit, rect.top + 3 * unit, rect.right - 4 * unit, label.text, hudWhite);
+    reserve(rect);
+    labeled++;
+}
+
+void Hud::encounters(Survey& survey)
 {
     uint32_t labeled = 0;
 
-    for (uint32_t i = 0; i < survey.spawnCount; i++)
+    for (uint32_t i = 0; i < survey.encounterCount; i++)
     {
-        SpawnPoint& spawn = survey.spawns[i];
-        float distance = (spawn.position - camera.position()).length();
+        Encounter& fight = survey.encounters[i];
 
-        if (distance > ranges[options.range])
-            continue;
+        if (fight.hasPosition)
+            encounterMarker(fight.position, fight.name, false, labeled);
 
-        Clip projected = camera.project(spawn.position);
+        for (uint32_t j = 0; j < fight.startCount; j++)
+        {
+            EncounterStart& start = survey.starts[fight.firstStart + j];
 
-        if (!projected.visible())
-            continue;
-
-        ImVec2 point = screen(projected);
-        float unit = scale;
-        float leftPos = point.x;
-        float topPos = point.y - 19 * unit;
-
-        if (overlaps({leftPos - 8 * unit, topPos - 8 * unit, leftPos + 8 * unit, point.y}))
-            continue;
-
-        draw->AddLine({leftPos, topPos}, {leftPos, point.y}, color(hudRed), 2 * unit);
-        draw->AddCircleFilled(point, 2 * unit, color(hudWhite));
-        draw->AddQuadFilled({leftPos, topPos - 9 * unit}, {leftPos + 9 * unit, topPos}, {leftPos, topPos + 9 * unit},
-            {leftPos - 9 * unit, topPos}, color(hudPanel));
-        draw->AddQuadFilled({leftPos, topPos - 7 * unit}, {leftPos + 7 * unit, topPos}, {leftPos, topPos + 7 * unit},
-            {leftPos - 7 * unit, topPos}, color(hudRed));
-        draw->AddTriangleFilled({leftPos - 3 * unit, topPos - 2 * unit}, {leftPos + 3 * unit, topPos - 2 * unit},
-            {leftPos, topPos + 3 * unit}, color(hudWhite));
-
-        if (labeled >= maxSpawnLabels)
-            continue;
-
-        char label[32];
-        snprintf(label, sizeof(label), "SPAWN   %.0f m", distance);
-        Rect rect{
-            leftPos + 12 * unit, topPos - 11 * unit, leftPos + 24 * unit + measure(label, 14), topPos + 11 * unit};
-
-        if (rect.right > screenWidth - 6 || rect.top < 6 || overlaps(rect))
-            continue;
-
-        fill(rect);
-        text(rect.left + 6 * unit, rect.top + 3 * unit, rect.right, label, hudWhite);
-        reserve(rect);
-        labeled++;
+            if (!start.hidden || options.showHidden)
+                encounterMarker(start.position, fight.name, true, labeled);
+        }
     }
 }
 
@@ -354,8 +384,8 @@ void Hud::render(OverlayFrame& frame)
     if (options.enabled && options.details && view.count && screenHeight >= 300 && screenWidth >= 350)
         reserve(detail(view));
 
-    if (options.spawns && frame.survey)
-        spawns(*frame.survey);
+    if (options.encounters && frame.survey)
+        encounters(*frame.survey);
 }
 
 void drawOverlay(OverlayFrame& frame, Camera& camera, Options& options)

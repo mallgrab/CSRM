@@ -76,7 +76,6 @@ enum WorldKey : uint32_t
     objectKey = 0xBB558037u,    // coregame::component::TriggerObjects
     shapeKey = 0xA5581AB7u,     // coregame::component::CollisionTemplate
     idKey = 0x58372DC9u,        // coregame::component::GlobalID
-    spawnKey = 0x7C255FB2,      // contentgame::EncounterSpawnPointComponent
     encounterKey = 0x7087A9B2u, // heron::encounter::component::EncounterData
 };
 
@@ -295,6 +294,7 @@ struct Handlers
 {
     Handler* records{};
     int32_t* heads{};
+    int32_t* enterHeads{};
     uint32_t count{};
     uint32_t capacity{};
 

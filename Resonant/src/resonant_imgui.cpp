@@ -1294,7 +1294,7 @@ static bool shortcut(MSG& message, bool down, bool up)
         options.page = 0;
         break;
     case 'E':
-        options.spawns = !options.spawns;
+        options.encounters = !options.encounters;
         break;
     case 'F':
         options.fight = !options.fight;
@@ -2090,10 +2090,10 @@ static void sampleWorld(Lua* lua, Address world)
         bool combat = panel && panel->page == ToolPage::combat;
         flags.triggers = mod.options.enabled;
         flags.jumps = panel && panel->page == ToolPage::warp;
-        flags.spawns = mod.options.spawns || combat;
+        flags.encounters = mod.options.encounters || combat;
         flags.fights = combat && mod.options.fight;
 
-        if (!flags.triggers && !flags.spawns && !flags.jumps)
+        if (!flags.triggers && !flags.encounters && !flags.jumps)
         {
             mod.snapshots.latest = nullptr;
             return;
