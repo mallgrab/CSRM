@@ -1,0 +1,79 @@
+name: Control multiplayer dev
+
+on:
+  push:
+    branches: [multiplayer-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiplayer-dev-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+        with:
+          msbuild-architecture: x64
+      - name: Build multiplayer plugin (Release x64)
+        run: msbuild Multiplayer\ControlMultiplayer.vcxproj /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+      - name: Build CSRM loader (Release x64)
+        run: msbuild Loader\Loader.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:OutDir=D:/games/Control/ /v:minimal
+      - name: Include the launcher and instructions
+        run: |
+          New-Item -ItemType Directory -Path D:\games\Control\Multiplayer -Force
+          Copy-Item Multiplayer\Start-ControlMultiplayer.ps1, Multiplayer\README.md D:\games\Control\Multiplayer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ControlMultiplayer-Release-x64
+          path: |
+            D:/games/Control/Plugins/ControlMultiplayer.dll
+            D:/games/Control/xinput1_4.dll
+            D:/games/Control/Multiplayer/Start-ControlMultiplayer.ps1
+            D:/games/Control/Multiplayer/README.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/multiplayer-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ControlMultiplayer-Release-x64
+      - name: Publish the install ZIP and standalone plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: multiplayer-dev-latest
+        shell: bash
+        run: |
+          if [[ "$(gh api "repos/$GH_REPO/commits/multiplayer-dev" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on multiplayer-dev. Keeping this run's artifact only."
+            exit 0
+          fi
+          plugin=Plugins/ControlMultiplayer.dll
+          bundle=ControlMultiplayer.zip
+          zip -q -MM "$bundle" "$plugin" xinput1_4.dll Multiplayer/Start-ControlMultiplayer.ps1 Multiplayer/README.md
+          notes="Control DX11 0.0.269.9979, Release x64 from $GITHUB_SHA. Extract ControlMultiplayer.zip next to Control_DX11.exe. For updates, replace Plugins/ControlMultiplayer.dll on both PCs. See Multiplayer/README.md for launch instructions."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$bundle" "$plugin" --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit "$TAG" --notes "$notes"
+          else
+            gh release create "$TAG" "$bundle" "$plugin" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Control multiplayer dev (x64)" --notes "$notes"
+          fi
+          url="$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG"
+          echo "[Install ZIP]($url/$bundle) | [Plugin only]($url/ControlMultiplayer.dll)" >> "$GITHUB_STEP_SUMMARY"
