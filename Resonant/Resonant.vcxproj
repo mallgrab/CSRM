@@ -142,7 +142,7 @@
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
   </ImportGroup>
-  <Target Name="InstallGameDll" AfterTargets="Build;Rebuild" Condition="'$(TargetDir)' != '$(GameDir)'">
+  <Target Name="InstallGameDll" AfterTargets="Build;Rebuild" Condition="'$(InstallToGame)' != 'false' and '$(TargetDir)' != '$(GameDir)'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)" />
   </Target>
 </Project>
