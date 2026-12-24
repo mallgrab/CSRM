@@ -253,9 +253,13 @@ void updateLanHud(NLHudPage* hud)
     const int nativeTarget = hosting ? model->reticle.targetType : state.reticle.targetType;
     int targetType = nativeTarget;
     uint64_t target;
-    if (received && GetTickCount64() - receivedAt < 500 && localReticleHit(target) &&
-        (hosting ? reticleAllowsTarget(*model) : state.reticleAllowsTarget))
-        targetType = reticleTargetType(clientGameplay, target, hosting ? untargetedReticleColor(*model) : state.untargetedColor);
+    if (received && GetTickCount64() - receivedAt < 500 && localReticleHit(target)) {
+        // At close range the campaign weapon can block the guest's color
+        // even while the firing ray and actual shots hit the host.
+        bool peer = !hosting && target == playerLayer::jesse && state.health.health > 0 && state.reticle.type;
+        if (peer || (hosting ? reticleAllowsTarget(*model) : state.reticleAllowsTarget))
+            targetType = reticleTargetType(clientGameplay, target, hosting ? untargetedReticleColor(*model) : state.untargetedColor);
+    }
     ReleaseSRWLockShared(&frameLock);
 
     using View = NLView* (*)(NLUISystem*, uint32_t);

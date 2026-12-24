@@ -287,8 +287,14 @@ Both views must show the same authoritative prop motion, with the collider and m
 
 ### Central Executive combat and presentation
 
+- **Guest reticle at close range:** at 100 ms simulated RTT in Central Executive, the guest's LOS and authority shots both hit the host while `activeWeapon+0x580` suppressed the guest's HUD color. In `control-visuals-fayer885/fixed` and `fixed-coop`, using the fresh local host hit despite that flag kept the guest orange (`1`) in Deathmatch and teal (`2`) in Co-op. The standard weapon check still applies to other targets. At greater separation the guest's controller query already predicted the host ahead of the server color.
+- **Bullet impacts:** `control-visuals-fayer885/direct` received target-relative positions with zero handles on both peers. Restoring client ownership before message construction and dispatching `PlayMaterialDependentEffectForBulletHit` locally in `fixed` produced matching decal submissions and eight player impacts per view (four on each avatar). The engine's `flesh_player` material was index 35, with particle ID `40304FDBBB701861`. Captures show the blood spray on both views.
+- **Decal check:** in `control-visuals-fayer885/floor`, both views submitted 11 native decals for material 73 at the same two positions on the Executive floor seal. Both captures retained the marks after the debris cleared. On stairs, material 68 submitted decals but the marks were hard to distinguish in the red lighting.
+
 | Address | Name | Purpose | Confidence |
 |---|---|---|---|
+| EXE `437030` (slot `D69B40`), `4368E0`, `429420` | BulletHit_buildClientMessage, MultiplayerMessage_resolveObject | Event target/body GIDs `+48/+56` arrive without ownership; the resolver rejects them. Client-role IDs restore message handles `+208/+212` for the relative impact transform at `+160`. Static world hits can carry `0x100` in both fields and already have world coordinates. | high |
+| EXE `13DDE0` (`13FBBC`, `14017B`), `13B630`, `13B6F0`, `13B8B0`, `267F60`, `268390` | BulletHit_castMaterialDecals and particle dispatch | One bullet message selects the hit material's particle and submits attached or world decals to `rend::DecalSystem::addDecal`. The standard weapon particle name filter misses this message. | high |
 | EXE `0CFEB0`, `176F90`, `1773A0` (`177418`), `0E4080` (`0E4353`), `3D5DA0` | Melee and Slam explosion submission | The melee animation event prepares a native explosion and emits the attack-specific `create_damage`, `create_damage_center` and optional `create_damage_ground` effects. Slam builds an explosion and emits `slam_impact`. Both enqueue to the server system, including when evaluated on a listen-host replica. Request `+4` carries the caster's instance handle. | high |
 | EXE `417D80`, `414900`, `415540` (`415DA0`), `33F260` | Native blast recipient and self exclusion | The native ignore predicate resolves the source and compares entity/package pointers. An authoritative caster and its client replica have different pointers and handles. The queued replica blast can select and damage that same player's authoritative avatar. | high |
 | EXE `346F80` (`347042`), `34CA30` (`34CAF4`), `412A00` | Death event and HUD fade | GameHealth posts the victim's `OnDeath` entity message and separately publishes `global_events\player\OnDeath`. The HUD pin also schedules its own fade. The player health-effect frame already picks the local slot. | high |
@@ -352,6 +358,8 @@ Both views must show the same authoritative prop motion, with the collider and m
 The DX11, coregame, physics, input and puppet archives in `Dump` contain the recovered names, typed layouts, locals and comments for these findings. Use `Multiplayer/ida/annotate.py <module> --findings --apply` to reapply this batch to a matching annotated archive. Names describe observed behavior where retail symbols are absent; unresolved calling conventions and fields remain untyped.
 
 ## Input recording and playtest entry points
+
+`Multiplayer\Start-TwoPlayers.bat` starts local Co-op and waits for the current host PID's one-player roster before launching the guest. Each process uses `-csrm-latency-ms=75` (outgoing only), targeting 150 ms simulated round trip. Both 1366x768 resizable windows entered Central Executive with local avatars at a 60 FPS cap on the private desktop. Both logs confirmed the configured delays; actual RTT was not sampled.
 
 | Address | Name | Purpose | Confidence |
 |---|---|---|---|

@@ -12,6 +12,24 @@ struct ClientMessage {
     const char* name;
 };
 
+struct BulletHitEvent {
+    Byte header[48];
+    uint64_t target, body;
+    float rotation[4], position[4];
+};
+
+void* buildBulletHitMessage(const BulletHitEvent* event, void* message)
+{
+    // The impact is relative to the struck object. The native decoder
+    // rejects the unowned IDs on the wire and loses both instance handles.
+    BulletHitEvent local = *event;
+    if ((local.target & 0x3fff) == 0x9C)
+        local.target = (local.target & ~serverOwner) | clientOwner;
+    if ((local.body & 0x3fff) == 0x9C)
+        local.body = (local.body & ~serverOwner) | clientOwner;
+    return ((decltype(&buildBulletHitMessage))(image + 0x437030))(&local, message);
+}
+
 static std::atomic<ULONGLONG> predictedMeleeLight;
 
 float collectMeleeLightIntensity()
@@ -42,8 +60,9 @@ void queueClientMessage(NLMultiplayerClient* client, ClientMessage* event)
         *(const uint32_t*)((const Byte*)&event->name + 308) == meleeLightName)
         return; // The same native light was already started on the owning impact.
 
-    if ((!strncmp(name, "Play", 4) || !strncmp(name, "Stop", 4) || !strncmp(name, "Kill", 4)) &&
-        strstr(name, "ParticleSystem") && (event->owner & 0x3fff) == 0x9C) {
+    bool particle = (!strncmp(name, "Play", 4) || !strncmp(name, "Stop", 4) || !strncmp(name, "Kill", 4)) &&
+                    strstr(name, "ParticleSystem");
+    if ((particle || !strcmp(name, "PlayMaterialDependentEffectForBulletHit")) && (event->owner & 0x3fff) == 0x9C) {
         NLEntity* owner = entityForID((event->owner & ~serverOwner) | clientOwner);
         if (owner && instantiated(owner)) {
             // The interpolation queue drops late messages, skips predicted

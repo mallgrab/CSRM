@@ -449,6 +449,7 @@ void connectDelayedClient(NLNetworkClient* client);
 void startDelayedServer(NLNetworkServer* server, unsigned updateRate);
 
 struct ClientMessage;
+struct BulletHitEvent;
 void collectEnemies(GameplayFrame& frame, NLServerSession* session);
 void applyEnemies(const GameplayFrame& frame);
 void initializeGuestOutfit(NLOutfitState* outfit);
@@ -481,6 +482,7 @@ void onHudDeath(NLComponent* source);
 void bindAnimationPins();
 NLNamedMutex* createProfileMutex(NLNamedMutex* result, const NLLevelName*, bool owned);
 void resolveHighlightOwner(uint64_t* target, const uint64_t* owner);
+void* buildBulletHitMessage(const BulletHitEvent* event, void* message);
 void queueClientMessage(NLMultiplayerClient* client, ClientMessage* event);
 float collectMeleeLightIntensity();
 void markPredictedMeleeLight();

@@ -21,6 +21,7 @@ constexpr size_t openArchiveSlot = 0xCDF288, selectAvatarsSlot = 0xCDBBD8;
 constexpr size_t instanceMutexSlot = 0xCDF588;
 constexpr size_t enableManagerSlot = 0xCDCBD8, serverActionSlot = 0xCDB078;
 constexpr size_t reconcileSlot = multiplayerClientVtable + 288;
+constexpr size_t bulletHitMessageSlot = 0xD69B40;
 constexpr size_t networkClientConnectSlot = 0xCDCB40, networkServerStartSlot = 0xCDCC50;
 constexpr size_t worldBaselineSlot = 0xCDCAC0, managerReadySlot = 0xCDCAF0;
 constexpr size_t aiEndFrameSlot = 0xCDAC08, aiWaitSlot = 0xCDAC10;
@@ -130,6 +131,7 @@ bool install()
         at<Mutex>(instanceMutexSlot) != originalMutex || (frameTicks && at<PresentFrame>(presentSlot) != present) ||
         at<CopyOwnership>(0xCDE7F0) != copyOwnership ||
         !pointsToEntry(multiplayerClientVtable + 256, 0x431E50) ||
+        !pointsToEntry(bulletHitMessageSlot, 0x437030) ||
         !pointsToEntry(reconcileSlot, predictions::restoreAndReplay) ||
         at<EnableManager>(enableManagerSlot) != enableManager || at<InitializePhysics>(0xCDD0E0) != initializePhysics ||
         *(const Byte**)(coreImage + addCollisionPackageSlot) != physicsImage + addCollisionPackageEntry ||
@@ -161,6 +163,7 @@ bool install()
     WritableRegion renderer(renderWorldSlot, renderVideoSlot - renderWorldSlot + sizeof(void*));
     WritableRegion highlight(0xCDE7F0, sizeof(copyOwnership));
     WritableRegion messages(multiplayerClientVtable + 256, reconcileSlot - (multiplayerClientVtable + 256) + sizeof(void*));
+    WritableRegion bulletHits(bulletHitMessageSlot, sizeof(void*));
     WritableRegion subscriptions(enableManagerSlot, sizeof(EnableManager));
     WritableRegion caller(0x58C6A0, sizeof(rpcCallerIndex), coreImage);
     WritableRegion ai(aiEndFrameSlot, sizeof(AIFrame));
@@ -210,7 +213,8 @@ bool install()
         !episodeName.writable || !physicsInit.writable || !addCollision.writable || !flushQueries.writable || !postUpdate.writable ||
         !rigidScene.writable || !cameraRay.writable || !cameraBone.writable || !sound.writable ||
         !pageLoader.writable || !pageBindings.writable || !resources.writable || !creation.writable ||
-        !slots.writable || !page.writable || !highlight.writable || !messages.writable || (frameTicks && !renderer.writable) || !caller.writable ||
+        !slots.writable || !page.writable || !highlight.writable || !messages.writable || !bulletHits.writable ||
+        (frameTicks && !renderer.writable) || !caller.writable ||
         !ai.writable || !baseline.writable || !focus.writable || !backgroundWindow.writable || !outfit.writable ||
         !archives.writable || !avatars.writable || !placement.writable ||
         !input.writable || !animationSetup.writable || !animationPrediction.writable || (hosting && !gameEvents.writable) ||
@@ -257,6 +261,7 @@ bool install()
         at<PhysicsSceneUpdate>(postUpdateSceneSlot) = &postUpdatePropScene;
     at<CopyOwnership>(0xCDE7F0) = &resolveHighlightOwner;
     at<void (*)(NLMultiplayerClient*, ClientMessage*)>(multiplayerClientVtable + 256) = &queueClientMessage;
+    at<decltype(&buildBulletHitMessage)>(bulletHitMessageSlot) = &buildBulletHitMessage;
     if (frameTicks)
         at<PresentFrame>(presentSlot) = &presentCappedFrame;
     if (headless)
