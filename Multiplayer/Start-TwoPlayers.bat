@@ -10,8 +10,8 @@ for %%F in (Control_DX11.exe xinput1_4.dll plugins\ControlMultiplayer.dll) do (
         goto failed
     )
 )
-rem Each peer delays outgoing packets by 75 ms for 150 ms round trip.
-set "common=-csrm-windowed -csrm-address=127.0.0.1 -csrm-latency-ms=75 -csrm-frame-cap=60"
+
+set "common=-csrm-windowed -csrm-address=127.0.0.1 -csrm-frame-cap=60"
 echo Starting the local Co-op host and waiting for its lobby...
 powershell.exe -NoProfile -Command ^
     "$ErrorActionPreference = 'Stop';" ^
@@ -28,7 +28,8 @@ if errorlevel 1 (
     goto failed
 )
 
-start "" /D "%game%" "%game%\Control_DX11.exe" %common% -csrm-join -csrm-auto-join
+rem At 60 FPS, 90 ms of outgoing client delay gives about 150 ms in-game ping.
+start "" /D "%game%" "%game%\Control_DX11.exe" %common% -csrm-latency-ms=90 -csrm-join -csrm-auto-join
 if errorlevel 1 goto failed
 exit /b 0
 

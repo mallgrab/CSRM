@@ -113,8 +113,8 @@ std::atomic_bool mainMenuDocument{true};
 std::atomic_bool lobbyDocument{false};
 std::string setupHtml, lobbyHtml, travelControls[2];
 
-HWND lobbyWindow;
-wchar_t originalTitle[256];
+char roster[128];
+ULONGLONG nextTitleUpdate;
 int lastCount = -1;
 int lastSlot = -1;
 
@@ -129,10 +129,12 @@ TriggerEvent triggerEvent;
 
 typedef const char* (*CreationResult)(unsigned int result);
 typedef int (*ClientIndex)(const NLClientSession* session);
+using GetPingMs = float (*)(const NLNetworkClient*);
 typedef NLGameWindow* (*GetGameWindow)(void);
 typedef HWND (*WindowHandle)(const NLGameWindow* window);
 CreationResult creationResult;
 ClientIndex clientIndex;
+GetPingMs getPingMs;
 GetGameWindow gameWindow;
 WindowHandle windowHandle;
 
@@ -363,6 +365,7 @@ void enterMenu(NLMainMenuState* menu)
     menuTravel = nullptr;
 
     mainMenuDocument = true;
+    nextTitleUpdate = 0;
 
     callStateMethod(menuEnter, menu);
 }
@@ -389,6 +392,7 @@ const char* describeCreationResult(unsigned int result)
 void updateMenu(NLMainMenuState* state, float deltaTime)
 {
     callStateMethod(menuTick, state, deltaTime);
+    updateWindowTitle(nullptr);
 
     if (connectionFailed && sessionRequested) {
         // A failed direct connection leaves its ClientGameSession allocated.
@@ -462,34 +466,15 @@ void reportRoster(int count, int slot)
     lastCount = count;
     lastSlot = slot;
 
-    char status[160];
-    const char* role = "join";
-
-    if (hosting)
-        role = "host";
-
     if (count > 0)
-        sprintf_s(status, "Control LAN %s | %s:%hu | lobby players: %d | local slot: %d", role, address, port, count, slot);
+        sprintf_s(roster, " | %s:%hu | lobby players: %d | local slot: %d", address, port, count, slot);
     else
-        sprintf_s(status, "Control LAN %s | %s:%hu | waiting for lobby roster", role, address, port);
+        sprintf_s(roster, " | %s:%hu | waiting for lobby roster", address, port);
 
+    nextTitleUpdate = 0;
+    char status[160];
+    sprintf_s(status, "Control LAN %s%s", hosting ? "host" : "join", roster);
     logMessage(status);
-
-    if (!lobbyWindow) {
-        if (NLGameWindow* const window = gameWindow()) {
-            lobbyWindow = windowHandle(window);
-
-            if (lobbyWindow)
-                DefWindowProcW(lobbyWindow, WM_GETTEXT, ARRAYSIZE(originalTitle), (LPARAM)originalTitle);
-        }
-    }
-
-    // CSRM's input subclass uses both ANSI and Unicode window procedures.
-    // Use the window's Unicode title storage directly, for both get and set.
-    wchar_t title[ARRAYSIZE(status)];
-
-    if (lobbyWindow && MultiByteToWideChar(CP_UTF8, 0, status, -1, title, ARRAYSIZE(title)))
-        DefWindowProcW(lobbyWindow, WM_SETTEXT, 0, (LPARAM)title);
 }
 
 void enterLobby(NLLobbyState* lobby)
@@ -545,6 +530,7 @@ void updateLobby(NLLobbyState* lobby, float deltaTime)
         slot = clientIndex(session);
 
     reportRoster(count, slot);
+    updateWindowTitle(lobby->state.client);
 
     if (count != 2)
         startPressed = autoStart;
@@ -602,10 +588,8 @@ void leaveLobby(NLLobbyState* lobby)
     lobbyDocument = false;
 
     if (sessionRequested) {
-        if (lobbyWindow)
-            DefWindowProcW(lobbyWindow, WM_SETTEXT, 0, (LPARAM)originalTitle);
-
-        lobbyWindow = nullptr;
+        roster[0] = 0;
+        nextTitleUpdate = 0;
         sessionRequested = false;
         logMessage("Left the LAN lobby.");
     }
@@ -783,6 +767,34 @@ HWND gameWindowHandle()
     return window ? windowHandle(window) : nullptr;
 }
 
+void updateWindowTitle(const NLGameClient* client)
+{
+    ULONGLONG now = GetTickCount64();
+    if (now < nextTitleUpdate)
+        return;
+    nextTitleUpdate = now + 1000;
+
+    HWND window = gameWindowHandle();
+    if (!window)
+        return;
+
+    wchar_t ping[32] = L"--";
+    if (client && client->session && client->session->connected && !client->closing) {
+        NLMultiplayerClient* transport = (NLMultiplayerClient*)client->transport;
+        if (transport && transport->vtable == image + lan::multiplayerClientVtable &&
+            transport->networkClient && transport->networkClient->connection) {
+            float ms = getPingMs(transport->networkClient);
+            if (ms > 0)
+                swprintf_s(ping, L"%.0f ms", ms);
+        }
+    }
+
+    // Use Unicode title storage directly across the mixed ANSI/Unicode input subclasses.
+    wchar_t title[192];
+    swprintf_s(title, L"Control | %s | Ping: %s%hs", hosting ? L"Host" : L"Client", ping, roster);
+    DefWindowProcW(window, WM_SETTEXT, 0, (LPARAM)title);
+}
+
 bool prepare(HMODULE plugin, HMODULE exe, HMODULE core, HMODULE net, HMODULE rl, HMODULE ui)
 {
     image = (Byte*)exe;
@@ -804,12 +816,13 @@ bool prepare(HMODULE plugin, HMODULE exe, HMODULE core, HMODULE net, HMODULE rl,
     loadPage = exported<LoadPage>(ui, "?loadPage@Page@ui@@QEAAXXZ");
     gameSession = exported<GetGameSession>(core, "?getGameSession@GameClientBase@coregame@@QEBAPEBVClientGameSession@2@XZ");
     clientIndex = exported<ClientIndex>(core, "?getClientIndex@ClientGameSession@coregame@@QEBAHXZ");
+    getPingMs = exported<GetPingMs>(net, "?getPingMs@NetworkGameClient@net@@QEBAMXZ");
 
     gameWindow = exported<GetGameWindow>(core, "?getInstance@GameWindow@coregame@@SAPEAV12@XZ");
     windowHandle = exported<WindowHandle>(core, "?getHWND@GameWindow@coregame@@QEBAPEAUHWND__@@XZ");
 
     return makeAddress && destroyAddress && destroyString && clearString && makeLoadingParameters &&
-           gameSession && clientIndex && gameWindow && windowHandle && loadPage && bindEvent &&
+           gameSession && clientIndex && getPingMs && gameWindow && windowHandle && loadPage && bindEvent &&
            creationResult && triggerEvent && readyForBindings && prepareMenu(plugin);
 }
 

@@ -201,6 +201,8 @@ void handleInGameAction(NLInGameState* inGame, const uint32_t* action)
 
 void updateLanInGame(NLInGameState* inGame, float deltaTime)
 {
+    lobby::updateWindowTitle(inGame->state.client);
+
     if (pausedTravel) {
         const Destination* map = pausedTravel;
         pausedTravel = nullptr;

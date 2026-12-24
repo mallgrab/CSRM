@@ -369,6 +369,7 @@ void enterLoading(NLLoadingState* state)
 
 void updateLoading(NLLoadingState* state, float deltaTime)
 {
+    lobby::updateWindowTitle(state->state.client);
     updateSectorUnload(state->loader, state->parameters);
     signalGuestEpisodeReady(state);
     callStateMethod(loadingTick, state, deltaTime);
@@ -624,6 +625,7 @@ void handlePauseAction(NLPauseState* pause, const uint32_t* action)
 
 void updateMultiplayerPause(NLPauseState* pause, float deltaTime)
 {
+    lobby::updateWindowTitle(pause->state.client);
     memset(displayRoots, 0, sizeof(displayRoots));
 
     NLWorldUpdateLogic* logic = pause->state.client->worldUpdateLogic;

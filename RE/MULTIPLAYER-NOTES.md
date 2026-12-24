@@ -359,7 +359,9 @@ The DX11, coregame, physics, input and puppet archives in `Dump` contain the rec
 
 ## Input recording and playtest entry points
 
-`Multiplayer\Start-TwoPlayers.bat` starts local Co-op and waits for the current host PID's one-player roster before launching the guest. Each process uses `-csrm-latency-ms=75` (outgoing only), targeting 150 ms simulated round trip. Both 1366x768 resizable windows entered Central Executive with local avatars at a 60 FPS cap on the private desktop. Both logs confirmed the configured delays; actual RTT was not sampled.
+`Multiplayer\Start-TwoPlayers.bat` starts local Co-op and waits for the current host PID's one-player roster before launching the guest. At 60 FPS in Central Executive, 75 ms of outgoing delay on each peer produced about 103 ms host and 204 ms client ping. Using `-csrm-latency-ms=90` only on the client gave 35–36 ms host and 151 ms client ping. These are observed values and can vary with frame timing.
+
+`lobby::updateWindowTitle` samples the network DLL's `NetworkGameClient::getPingMs()` once per second through `NLGameClient::transport` and `NLMultiplayerClient::networkClient`. The host has its own local client connection. Keep the roster log text intact for the launcher's readiness check.
 
 The launcher uses the first argument, then `CSRM_GAME_DIR`, then `D:\games\Control` for the executable, working directory and lobby log. A renamed copy in a folder with spaces launched from a separate directory reached gameplay on both peers, even with an unrelated `Control_DX11.exe` beside the batch file.
 

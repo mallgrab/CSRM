@@ -54,6 +54,7 @@ const Destination* takeTravelRequest();
 const char* jumpPointForMode(const Destination& map);
 int localSlot();
 HWND gameWindowHandle();
+void updateWindowTitle(const NLGameClient* client);
 void logMessage(const char* message);
 
 bool readLaunchArguments(int count, wchar_t** args, double& fps, bool& forceWindowed, int& latencyMs, bool& headless);
