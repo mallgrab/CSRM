@@ -52,6 +52,7 @@ class GamePlayer final : public PlayerAccess
 
     bool getVector(int32_t table, char* name, int32_t object, Vec3& xyz, float* scalar = nullptr);
     bool setVector(int32_t table, char* name, int32_t object, Vec3 xyz, float scalar = 0);
+    float enemyStat(int32_t entity, char* name);
 
   public:
     Entity handle{};
@@ -60,6 +61,7 @@ class GamePlayer final : public PlayerAccess
     bool position(Vec3& value);
     Vec3 upAxis();
     void readMode(PlayerStats& stats);
+    void readEnemies(Survey& survey, Vec3 eye, float range);
     float timeStep(float fallback);
     bool loading();
     bool jumpTo(Entity target);

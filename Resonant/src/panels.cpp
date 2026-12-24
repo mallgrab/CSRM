@@ -268,6 +268,7 @@ static void fightStatus(Survey* survey, PlayerStats& player)
 void combatControls(Options& settings, Survey* survey, PlayerStats& player)
 {
     toggle("Enemy spawn points", settings.spawns, "Ctrl+E");
+    ImGui::Checkbox("Enemy information", &settings.enemies);
     toggle("Fight status and wave counters", settings.fight, "Ctrl+F");
 
     int32_t range = (int32_t)settings.range;
@@ -333,10 +334,18 @@ void playerControls(Options& settings, PlayerStats& player, bool noclip, PlayerQ
     ImGui::SetItemTooltip("Show diffuse material colors without scene lighting.");
     ImGui::EndDisabled();
 
-    ImGui::SeparatorText("Speedometer (m/s)   Ctrl+M");
-    ImGui::SetItemTooltip("Ctrl+M toggles both readings.");
+    ImGui::Separator();
+    toggle("Speedometer (m/s)", settings.speedometer, "Ctrl+M");
+    ImGui::BeginDisabled(!settings.speedometer);
     toggle("2D   Surface speed", settings.speed2D, "Local X / Z");
     toggle("3D   Total speed", settings.speed3D, "X / Y / Z");
+    ImGui::EndDisabled();
+
+    if (!settings.speed2D && !settings.speed3D)
+    {
+        settings.speedometer = false;
+        settings.speed2D = settings.speed3D = true;
+    }
 
     ImGui::SeparatorText("Movement");
 

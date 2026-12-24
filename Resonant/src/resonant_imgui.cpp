@@ -1300,7 +1300,7 @@ static bool shortcut(MSG& message, bool down, bool up)
         options.fight = !options.fight;
         break;
     case 'M':
-        options.speed2D = options.speed3D = !(options.speed2D || options.speed3D);
+        options.speedometer = !options.speedometer;
         break;
     case 'C':
         if (mod.toolsVisible)
@@ -2091,9 +2091,10 @@ static void sampleWorld(Lua* lua, Address world)
         flags.triggers = mod.options.enabled;
         flags.jumps = panel && panel->page == ToolPage::warp;
         flags.spawns = mod.options.spawns || combat;
+        flags.enemies = mod.options.enemies;
         flags.fights = combat && mod.options.fight;
 
-        if (!flags.triggers && !flags.spawns && !flags.jumps)
+        if (!flags.triggers && !flags.spawns && !flags.jumps && !flags.enemies)
         {
             mod.snapshots.latest = nullptr;
             return;
@@ -2105,12 +2106,18 @@ static void sampleWorld(Lua* lua, Address world)
     }
 
     Camera camera;
-    flags.triggers = flags.triggers && layout.camera(camera);
-
-    if (flags.triggers)
+    if ((flags.triggers || flags.enemies) && layout.camera(camera))
         flags.camera = &camera;
+    else
+        flags.triggers = flags.enemies = false;
 
     capture(*snapshot, layout, flags);
+
+    if (flags.enemies && snapshot->world == world)
+    {
+        GamePlayer player(lua, false, true);
+        player.readEnemies(snapshot->survey, camera.position(), flags.range);
+    }
 
     if (snapshot->world == world && snapshot->loadQueries.count)
     {

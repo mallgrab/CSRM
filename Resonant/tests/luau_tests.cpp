@@ -36,7 +36,13 @@ static void setTop(Lua*, int32_t top)
 
 static int32_t getField(Lua*, int32_t index, char* name)
 {
-    check(index == luaGlobals, "lookup table");
+    if (!strcmp(name, "_MODULES") || !strcmp(name, "heron"))
+    {
+        depth++;
+        return luaTableType;
+    }
+
+    check(index == luaGlobals || index == 6, "lookup table");
     pending = name;
     pushed = 0;
     depth++;
@@ -46,11 +52,17 @@ static int32_t getField(Lua*, int32_t index, char* name)
 static int32_t getType(Lua*, int32_t index)
 {
     check(index == -1, "type index");
+    if (!strcmp(pending, "nl_query_with_tags"))
+        return luaTableType;
+
     return 1;
 }
 
 static Entity readEntity(Lua*, int32_t index, int32_t tag)
 {
+    if (index == -1 && tag == luaEntityTag)
+        return destination;
+
     check(index == depth && tag == 1, "player tag or index");
     return avatar;
 }
@@ -64,6 +76,12 @@ static void pushEntity(Lua*, Entity handle, int32_t tag)
 
 static void pushPlayer(Lua*, int32_t index)
 {
+    if (index == 8 && depth == 9)
+    {
+        pushEntity(nullptr, destination, luaEntityTag);
+        return;
+    }
+
     check(index == 4 && depth == 5, "world axis must be read from the player");
     pushed = avatar;
     depth++;
@@ -81,10 +99,63 @@ static int32_t getBoolean(Lua*, int32_t index)
     return available;
 }
 
+static void pushEye(Lua*, float x, float y, float z, float w)
+{
+    check(!x && !y && !z && !w, "enemy query origin");
+    depth++;
+}
+
+static void pushRange(Lua*, double range)
+{
+    check(range == 15 || range == 2, "enemy query range");
+    depth++;
+}
+
+static void pushTag(Lua*, char* name, size_t length)
+{
+    check(!strcmp(name, "enemy") && length == 5, "enemy tag");
+    depth++;
+}
+
+static int32_t getItem(Lua*, int32_t list, int32_t index)
+{
+    check(list == 7 && depth == list, "enemy list stack");
+    depth++;
+
+    if (index == 1)
+        return 2;
+
+    return 0;
+}
+
+static double readStat(Lua*, int32_t index, int32_t* ok)
+{
+    check(index == -1 && depth == 9, "enemy result");
+    *ok = 1;
+
+    if (!strcmp(pending, "health"))
+        return 0.75;
+
+    if (!strcmp(pending, "health_max"))
+        return 400;
+
+    check(!strcmp(pending, "get_npc_level"), "enemy level");
+    return 4;
+}
+
 static int32_t call(Lua*, int32_t args, int32_t results, int32_t error)
 {
     check(!error, "callback error handler");
     depth += results - args - 1;
+
+    if (!strcmp(pending, "nl_game_loading") || !strcmp(pending, "nl_query_with_tags"))
+        return 0;
+
+    if (results == 1 && depth == 9)
+    {
+        check(args == 1 && pushed == destination, "enemy stat arguments");
+        return 0;
+    }
 
     if (!strcmp(pending, "nl_player"))
     {
@@ -110,6 +181,47 @@ static int32_t call(Lua*, int32_t args, int32_t results, int32_t error)
     check(!strcmp(pending, "nl_game_jump_to") && !results && available, "jump request");
     jumps++;
     return reject;
+}
+
+static void checkEnemies(Lua& lua)
+{
+    static WorldData world{};
+    EntityLocation locations[180]{};
+    world.locations = locations;
+    world.slotCount = _countof(locations);
+    uint64_t storage[32]{};
+    Key keys[] = {transformKey, idKey, hideKey, nameKey, scriptKey};
+    uint32_t offsets[] = {32, 64, 72, 80, 96};
+    world.descriptors[0] = {nullptr, keys, offsets, 0, _countof(keys)};
+    world.bases[0] = (Address)storage;
+    world.rows[0] = 1;
+    storage[2] = destination;
+    *(Pose*)&storage[4] = {{}, 1, {0, 1, 5}};
+    storage[8] = 42;
+    char path[] = "scripts/soldier_script.luau";
+    ScriptPath scriptPath{};
+    scriptPath.text = {path, sizeof(path) - 1};
+    ScriptResource resource{};
+    resource.path = &scriptPath;
+    *(GameString*)&storage[10] = {"<unknown>", 9};
+    ((ScriptComponent*)&storage[12])->resource = &resource;
+
+    Survey survey;
+    survey.world = (Address)&world;
+    GamePlayer player(&lua, false, true);
+    player.readEnemies(survey, {}, 15);
+    check(survey.enemyCount == 1 && depth == 6, "enemy count or stack");
+    Enemy& enemy = survey.enemies[0];
+    path[8] = 'X';
+    check(enemy.handle == destination && enemy.globalID == 42 && enemy.health == 0.75f &&
+        enemy.maximum == 400 && enemy.level == 4 && !strcmp(enemy.name, "soldier") &&
+        !strcmp(enemy.script, "soldier_script"), "enemy data or copied script name");
+
+    survey.enemyCount = 0;
+    player.readEnemies(survey, {}, 2);
+    storage[9] = hiddenByScript;
+    player.readEnemies(survey, {}, 15);
+    check(!survey.enemyCount && depth == 6, "distant or hidden enemy");
 }
 
 static void checkGravity(GamePlayer& player, Lua& lua)
@@ -175,8 +287,14 @@ int32_t main()
     vm.toVector = readVector;
     vm.toBoolean = getBoolean;
     vm.protectedCall = call;
+    vm.pushString = pushTag;
+    vm.pushNumber = pushRange;
+    vm.pushVector = pushEye;
+    vm.getArrayItem = getItem;
+    vm.toNumber = readStat;
 
     Lua lua{};
+    checkEnemies(lua);
 
     {
         GamePlayer player(&lua, false, false);

@@ -95,6 +95,7 @@ Survey::~Survey()
 {
     free(jumps);
     free(spawns);
+    free(enemies);
     free(encounters);
 }
 
@@ -103,6 +104,7 @@ void Survey::reset()
     world = 0;
     jumpCount = 0;
     spawnCount = 0;
+    enemyCount = 0;
     encounterCount = 0;
     names.reset();
 }
@@ -839,6 +841,44 @@ Address component(Address world, Entity handle, Key key, uint32_t stride)
     return column + (Address)row * stride;
 }
 
+bool Survey::readEnemy(Enemy& enemy, Vec3 eye, float range)
+{
+    Pose* pose = (Pose*)component(world, enemy.handle, transformKey, sizeof(Pose));
+
+    if (!pose || !pose->valid() || (pose->position - eye).length() > range)
+        return false;
+
+    WorldData* data = (WorldData*)world;
+    EntityLocation location = data->locations[(uint32_t)enemy.handle];
+    enemy.group = location.group;
+    Group group{data->bases[enemy.group], 0, data->descriptors[enemy.group]};
+    uint32_t* hidden = (uint32_t*)group.column(hideKey);
+
+    if (hidden && hidden[location.row])
+        return false;
+
+    uint64_t* ids = (uint64_t*)group.column(idKey);
+
+    if (ids)
+        enemy.globalID = ids[location.row];
+
+    Identity id = identity(group, location.row, names);
+    enemy.name = shortName(id.name);
+    enemy.script = shortName(id.script);
+
+    // Spawned enemies can all have the literal debug name "<unknown>".
+    if (!*enemy.name || !strcmp(enemy.name, "<unknown>"))
+    {
+        enemy.name = "Enemy";
+
+        if (endsWith(enemy.script, "_script"))
+            enemy.name = names.store(enemy.script, strlen(enemy.script) - strlen("_script"));
+    }
+
+    enemy.position = pose->position;
+    return true;
+}
+
 float Trigger::distance(Vec3 eye)
 {
     if (hasBox)
@@ -1021,7 +1061,12 @@ void capture(Snapshot& result, Layout& layout, CaptureFlags flags)
         survey = &result.survey;
 
     if (!flags.triggers && !survey)
+    {
+        if (flags.enemies)
+            result.world = result.survey.world = layout.world();
+
         return;
+    }
 
     if (flags.camera)
         result.eye = flags.camera->position();
@@ -1073,6 +1118,9 @@ void capture(Snapshot& result, Layout& layout, CaptureFlags flags)
     }
 
     result.world = world;
+
+    if (flags.enemies)
+        result.survey.world = world;
 
     EntityLocation* locations = data->locations;
     uint64_t slots = data->slotCount;

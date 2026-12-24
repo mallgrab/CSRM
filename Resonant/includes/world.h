@@ -142,6 +142,19 @@ struct SpawnPoint
     char* name = "";
 };
 
+struct Enemy
+{
+    Entity handle{};
+    uint64_t globalID{};
+    uint32_t group{};
+    Vec3 position;
+    char* name = "";
+    char* script = "";
+    float health{-1};
+    float maximum{};
+    int32_t level{-1};
+};
+
 struct Encounter
 {
     Entity handle{};
@@ -157,15 +170,19 @@ struct Survey
     Names names;
     JumpPoint* jumps{};
     SpawnPoint* spawns{};
+    Enemy* enemies{};
     Encounter* encounters{};
     uint32_t jumpCount{};
     uint32_t spawnCount{};
+    uint32_t enemyCount{};
     uint32_t encounterCount{};
     uint32_t jumpCapacity{};
     uint32_t spawnCapacity{};
+    uint32_t enemyCapacity{};
     uint32_t encounterCapacity{};
 
     void reset();
+    bool readEnemy(Enemy& enemy, Vec3 eye, float range);
     ~Survey();
 };
 
@@ -178,6 +195,7 @@ struct CaptureFlags
     Camera* camera{};
     float range{};
     bool showHidden{true};
+    bool enemies{};
 };
 
 struct Snapshot

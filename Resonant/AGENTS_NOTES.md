@@ -28,6 +28,21 @@ An interrupted Present previously left `presenting` set and `renderMutex`
 held even as the game continued presenting. Keep the Windows termination
 handlers in `dxgi.cpp` for both Present paths and the borrowed COM references.
 
+F10 > Combat > Enemy information samples `nl_query_with_tags` on the Luau tick.
+The HUD shows the ECS group number, debug name and directly attached script.
+For `<unknown>` names it uses the script stem (`spore_script` → `spore`).
+F10 > Player > Speedometer and Ctrl+M share a master toggle. Both overlays start off.
+
+OBS Game Capture can include the entire interface. `dxgi.cpp` submits the HUD
+and panels to the current back buffer before forwarding Present/Present1. OBS's
+`plugins/win-capture/graphics-hook/dxgi-capture.cpp` captures before forwarding
+with third-party overlays disabled and after forwarding when enabled. Hook order
+matters. In Underpass 1 on v1.3.3, OBS 32.1.2 Game Capture attached after
+launch showed F10, the speedometer and enemy labels with third-party overlays
+enabled and omitted them with the setting disabled (D3D12, 1920x1080). The
+private desktop used a temporary build to accept unfocused checkbox clicks
+and turn the camera toward the enemies. Release was used for the F10 comparison.
+
 ## Verification
 
 The separate `tests\ResonantTests.sln` builds five standalone programs using

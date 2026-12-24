@@ -199,6 +199,8 @@ void render(bool save) {
         survey->jumps[survey->jumpCount++]={i+1,(char*)name,"",Vec3{24.5f,8,-56.3f},i<4,i==8,i<7,i<3,true};
     }
     survey->spawns[survey->spawnCount++]={{-4,0,9},"Hall"};
+    survey->enemies = (Enemy*)malloc(sizeof(Enemy));
+    survey->enemies[survey->enemyCount++] = {32, 17, 5, {-6, 2, 8}, "Soldier", "soldier_script", 0.75f, 400, 4};
     survey->encounters[survey->encounterCount++]={17,"Gallery",2,4,6};
     PlayerStats player{1,Vec3{0,1.65f,0},true,{6,7.25f},"combat",3};
 
@@ -225,6 +227,11 @@ void render(bool save) {
                                ToolPage::warp,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers};
     for (size_t pass = 0; pass < std::size(pages); ++pass) {
         Options settings;
+        if (settings.speedometer || settings.enemies)
+            check(E_FAIL);
+
+        settings.speedometer = pass == 3;
+        settings.enemies = pass == 3;
         if (pass == 0 || pass >= 4) settings.enabled = true;
         if (pass == 6 || pass == 8)
             settings.details = false;
@@ -233,10 +240,12 @@ void render(bool save) {
         OverlayFrame frame;
         if (pass == 8)
             grid(snapshot, camera);
-        else if (settings.enabled || pass == 3)
+        else if (settings.enabled || pass == 3 || pass == 1)
         {
             frame.survey=survey.get();
             frame.player=player;
+            if (pass == 1)
+                settings.spawns = false;
         }
         BrowseQueue commands; if (settings.enabled) frame.triggers = browser.update(snapshot,camera,settings,width,height,commands);
         PanelFrame* panels=nullptr;
@@ -298,6 +307,7 @@ void render(bool save) {
         }
 
         unsigned mint{}, red{}, blue{}, backgroundPixels{}, panelText{}, tint{}, readout{}, spawn{};
+        uint32_t enemyText{};
         unsigned corner{}, detail{}, centerPixels{}, speedPixels{}, indicator{}, left=width, right=0;
         std::ofstream file;
         if (save) {
@@ -320,6 +330,8 @@ void render(bool save) {
                 continue;
             }
             if (x<520 && y<190 && !scenePixel) ++corner;
+            if (x>170 && x<375 && y>270 && y<335 && bright)
+                enemyText++;
             if (x<375 && y>625 && !scenePixel) ++detail;
             if (x>470 && x<590 && y>295 && y<375 && !scenePixel) ++indicator;
             if (x>515 && x<765 && y>346 && y<374 && !scenePixel) ++centerPixels;
@@ -348,6 +360,8 @@ void render(bool save) {
         if (settings.enabled && (mint < 100 || red < 100 || blue < 100))
             throw std::runtime_error("Expected three trigger colors");
         if (pass == 1 && (mint || red || blue)) throw std::runtime_error("Triggers visible by default");
+        if ((pass == 1 && (enemyText || speedPixels)) || (pass == 3 && enemyText < 80))
+            check(E_FAIL);
         if (pass == 2 && red < 50) throw std::runtime_error("Missing collision-only clipped edge");
         if (pass==3 && (spawn<45 || readout<100 || centerPixels || speedPixels>2500 || std::abs(int(left+right)-int(width))>6))
             throw std::runtime_error("Expected spawn marker and bottom-center, unboxed speed readings");

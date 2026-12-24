@@ -68,6 +68,8 @@ Original image VA unless marked RVA; image base `0x140000000`. Static findings.
 - `0x142398D70 / 0x14237E530 / 0x14237EFE0 | Lua_RequireEncounterData / Heron_GetEncounterCurrentWave / Heron_GetEncounterWaveCount | 0x7087A9B2 stride 384, current +88 plus one, total +8 | high`
 - `0x14237F0E0 / 0x142609530 | Heron_EncounterWaveEnemyRemainingCount / Encounter_CountRemaining | second list enabled; sum dword +12 in 16-byte entries of arrays at +32 and +48 | high`
 - `0x14237F020 | Heron_EncounterIsCompleted | saved-state threshold, not live fight status | high`
+- `Files2/045888:219-247 / 022857:43-56 / 074834:685-687 | enemy tag and range query | Challenge mode enumerates tag "enemy". nl_entities_with_tag returns an iterator function. nl_query_with_tags(position, radius, tag) returns a one-based array of entities. Underpass 1 (v1.3.3) returned zero within 35 m and four at 300 m, all named <unknown> with spore_script, level 5, health 1.0 and health_max 2199 | high`
+- `Files2/074825:53 / 074817:17 / 022875:477-478 | heron enemy stats | health is compared to fractional thresholds, health_max supplies a full heal, get_npc_level reports level. Direct attachment uses the entity's LuaScript component, distinct from event listeners | high for script usage`
 - `PhysX_64.dll / PhysXCommon_64.dll | PxGetPhysics / PxMeshQuery | installed 5.6.1.0; standalone SDK scene verified primitives, cooked triangles and trigger exclusion | high`
 
 ## Open questions

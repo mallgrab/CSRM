@@ -187,6 +187,65 @@ Rect Hud::floatingText(float leftPos, float topPos, char* value, float size)
     return {leftPos, topPos, leftPos + measure(value, size), topPos + size * scale};
 }
 
+void Hud::enemies(Survey& survey)
+{
+    uint32_t labeled = 0;
+
+    for (uint32_t i = 0; i < survey.enemyCount && labeled < maxEnemyLabels; i++)
+    {
+        Enemy& enemy = survey.enemies[i];
+        float distance = (enemy.position - camera.position()).length();
+        Clip projected = camera.project(enemy.position);
+
+        if (distance > ranges[options.range] || !projected.visible())
+            continue;
+
+        char* script = enemy.script;
+
+        if (!*script)
+            script = "unavailable";
+
+        Label level;
+        Label health("HP unavailable");
+
+        if (enemy.level >= 0)
+            level = formatLabel("Lv %d   ", enemy.level);
+
+        if (enemy.health >= 0)
+            health = formatLabel("HP %.0f%%", enemy.health * 100);
+
+        if (enemy.health >= 0 && enemy.maximum > 0)
+            health = formatLabel("HP %.0f / %.0f (%.0f%%)", enemy.health * enemy.maximum, enemy.maximum, enemy.health * 100);
+
+        Label id = formatLabel("Entity %016llX", enemy.handle);
+
+        if (enemy.globalID && enemy.globalID != UINT64_MAX)
+            id = formatLabel("GID %016llX", enemy.globalID);
+
+        Label label = formatLabel("%s%.30s   %.1f m\n%s   Group %u\n%s\nLua: %.48s",
+            level.text, enemy.name, distance, health.text, enemy.group, id.text, script);
+        ImVec2 size = font->CalcTextSizeA(14 * scale, FLT_MAX, 0, label.text);
+
+        ImVec2 point = screen(projected);
+        float top = fmaxf(4, fminf(point.y - size.y, screenHeight - size.y - 4));
+        float left = point.x + 14 * scale;
+        Rect rect{left, top, left + size.x, top + size.y};
+
+        if (rect.right > screenWidth - 4 || overlaps(rect))
+        {
+            float right = point.x - 14 * scale;
+            rect = {right - size.x, top, right, top + size.y};
+        }
+
+        if (rect.left < 4 || overlaps(rect))
+            continue;
+
+        floatingText(rect.left, top, label.text, 14);
+        reserve(rect);
+        labeled++;
+    }
+}
+
 void Hud::speedometer(PlayerStats& player)
 {
     if (!player.hasPosition || (!options.speed2D && !options.speed3D))
@@ -346,13 +405,18 @@ Hud::Hud(Options& settings, Camera& view) : options(settings), camera(view)
 void Hud::render(OverlayFrame& frame)
 {
     TriggerView& view = frame.triggers;
-    speedometer(frame.player);
+
+    if (options.speedometer)
+        speedometer(frame.player);
 
     if (*frame.notice.text)
         reserve(floatingText(12 * scale, 12 * scale, frame.notice.text, 15));
 
     if (options.enabled && options.details && view.count && screenHeight >= 300 && screenWidth >= 350)
         reserve(detail(view));
+
+    if (options.enemies && frame.survey)
+        enemies(*frame.survey);
 
     if (options.spawns && frame.survey)
         spawns(*frame.survey);

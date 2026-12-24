@@ -76,10 +76,11 @@ class Hud
 
     enum : uint32_t
     {
-        maxSpawnLabels = 10
+        maxSpawnLabels = 10,
+        maxEnemyLabels = 32
     };
 
-    Rect occupied[maxSpawnLabels + 3]; // Speed, notice, details and spawn labels.
+    Rect occupied[maxSpawnLabels + maxEnemyLabels + 3];
     uint32_t occupiedCount{};
 
     bool overlaps(Rect rect);
@@ -92,6 +93,7 @@ class Hud
 
     void text(float leftPos, float topPos, float right, char* str, uint32_t rgb, float size = 14);
     void spawns(Survey& survey);
+    void enemies(Survey& survey);
     Rect floatingText(float leftPos, float topPos, char* value, float size);
     void speedometer(PlayerStats& player);
     Rect detail(TriggerView& view);

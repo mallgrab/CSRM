@@ -21,7 +21,9 @@ struct Options
     bool collision{};
     bool details{true};
     bool spawns{true};
+    bool enemies{};
     bool fight{true};
+    bool speedometer{};
     bool speed2D{true};
     bool speed3D{true};
     uint32_t filter{};
@@ -32,7 +34,7 @@ struct Options
 
     bool hud()
     {
-        return enabled || collision || spawns || speed2D || speed3D;
+        return enabled || collision || spawns || enemies || speedometer;
     }
 };
 

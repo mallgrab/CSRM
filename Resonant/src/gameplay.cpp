@@ -144,6 +144,75 @@ void GamePlayer::readMode(PlayerStats& stats)
         snprintf(stats.mode, sizeof(stats.mode), "%s", text);
 }
 
+float GamePlayer::enemyStat(int32_t entity, char* name)
+{
+    RestoreStack stack{lua};
+
+    if (vm.getField(lua, heron, name) != luaFunctionType)
+        return -1;
+
+    vm.pushValue(lua, entity);
+
+    if (luaPcall(lua, 1, 1))
+        return -1;
+
+    int32_t ok = 0;
+    double value = vm.toNumber(lua, -1, &ok);
+
+    if (!ok || !isfinite(value))
+        return -1;
+
+    return (float)value;
+}
+
+void GamePlayer::readEnemies(Survey& survey, Vec3 eye, float range)
+{
+    RestoreStack stack{lua};
+
+    if (!heron || loading() || vm.getField(lua, luaGlobals, "nl_query_with_tags") != luaFunctionType)
+        return;
+
+    vm.pushVector(lua, eye.x, eye.y, eye.z, 0);
+    vm.pushNumber(lua, range);
+    vm.pushString(lua, "enemy", 5);
+
+    if (luaPcall(lua, 3, 1) || vm.type(lua, -1) != luaTableType)
+        return;
+
+    int32_t list = vm.getTop(lua);
+
+    for (int32_t i = 1;; i++)
+    {
+        vm.setTop(lua, list);
+
+        if (vm.getArrayItem(lua, list, i) <= 0)
+            break;
+
+        Enemy enemy;
+        enemy.handle = vm.toTaggedEntity(lua, -1, luaEntityTag);
+
+        if (!enemy.handle || enemy.handle == handle || !survey.readEnemy(enemy, eye, range))
+            continue;
+
+        int32_t entity = vm.getTop(lua);
+        enemy.health = enemyStat(entity, "health");
+
+        if (enemy.health == 0)
+            continue;
+
+        enemy.maximum = enemyStat(entity, "health_max");
+        enemy.level = (int32_t)enemyStat(entity, "get_npc_level");
+
+        if (survey.enemyCount == survey.enemyCapacity)
+        {
+            survey.enemyCapacity = survey.enemyCapacity * 2 + 16;
+            survey.enemies = (Enemy*)realloc(survey.enemies, survey.enemyCapacity * sizeof(Enemy));
+        }
+
+        survey.enemies[survey.enemyCount++] = enemy;
+    }
+}
+
 float GamePlayer::timeStep(float fallback)
 {
     RestoreStack stack{lua};
@@ -517,7 +586,7 @@ void gameplayTick(Lua* lua, Layout& layout, Address world, HWND window)
         request = mod.warp;
         mod.warp = {};
         nativeJump = mod.nativeJump;
-        speed = mod.options.speed2D || mod.options.speed3D;
+        speed = mod.options.speedometer;
         fight = open && mod.options.fight && mod.panels.latest && mod.panels.latest->page == ToolPage::combat;
 
         if (mod.options.collision)
