@@ -2,6 +2,7 @@
 
 #include "overlay.h"
 #include "panels.h"
+#include "shortcuts.h"
 #include "player.h"
 #include "input_trace.h"
 #include <windows.h>
@@ -79,6 +80,7 @@ struct ModState
 {
     SRWLOCK mutex{};
     Options options;
+    Shortcuts shortcuts;
     HWND window{};
     uint32_t width{};
     uint32_t height{};
@@ -107,6 +109,8 @@ struct ModState
 
     void toggleTools()
     {
+        shortcuts.editing = Shortcuts::count;
+        shortcuts.typing = false;
         toolsVisible = false;
         toolsEpoch++;
 

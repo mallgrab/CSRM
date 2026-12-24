@@ -369,7 +369,7 @@ Rect Hud::detail(TriggerView& view)
         append(description, "Inside");
 
     if (pages > 1)
-        description = formatLabel("F4  Links %u/%u   /   %s", page + 1, pages, description.text);
+        description = formatLabel("Links %u/%u   /   %s", page + 1, pages, description.text);
 
     text(left, topPos + 37 * scale, edge, description.text, hudMuted, 13);
     draw->AddLine({left, topPos + 55 * scale}, {edge, topPos + 55 * scale}, color(dividerTint));

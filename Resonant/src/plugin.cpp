@@ -19,43 +19,6 @@ static void skipIntro(SafetyHookContext&)
     TD_TRACE(traceNote("skip-splash"));
 }
 
-static bool pressed(int32_t key)
-{
-    static bool held[6]{};
-    bool& wasDown = held[key - VK_F4];
-    bool down = GetAsyncKeyState(key) < 0;
-    bool edge = down && !wasDown;
-    wasDown = down;
-    return edge;
-}
-
-static void input(Options& options, HWND window)
-{
-    if (GetForegroundWindow() != window)
-        return;
-
-    if (pressed(VK_F4))
-        options.page++;
-
-    if (pressed(VK_F5))
-        options.showHidden = !options.showHidden;
-
-    if (pressed(VK_F6))
-        options.enabled = !options.enabled;
-
-    if (pressed(VK_F7))
-    {
-        options.filter = (options.filter + 1) % _countof(filters);
-        options.page = 0;
-    }
-
-    if (pressed(VK_F8))
-        options.details = !options.details;
-
-    if (pressed(VK_F9))
-        options.range = (options.range + 1) % _countof(ranges);
-}
-
 static void draw(Renderer& renderer, ID3D12CommandQueue* queue, ID3D12Resource* buffer, HWND window)
 {
 #ifdef TD_INPUT_LOG
@@ -86,7 +49,6 @@ static void draw(Renderer& renderer, ID3D12CommandQueue* queue, ID3D12Resource* 
         mod.window = window;
         mod.width = (uint32_t)desc.Width;
         mod.height = desc.Height;
-        input(mod.options, window);
         options = mod.options;
         panels = mod.panels.reading = mod.panels.latest;
         snapshot = mod.snapshots.read(world);
@@ -204,6 +166,11 @@ static void draw(Renderer& renderer, ID3D12CommandQueue* queue, ID3D12Resource* 
 
 static bool connectTools()
 {
+    char path[MAX_PATH];
+    DWORD length = ExpandEnvironmentStringsA("%LOCALAPPDATA%\\CSRM-Resonant.ini", path, MAX_PATH);
+    if (length && length <= MAX_PATH)
+        mod.shortcuts.load(path);
+
     if (!watchSwapChains(draw))
     {
         OutputDebugStringA("[Resonant] Could not initialize DXGI callbacks.\n");

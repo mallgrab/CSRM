@@ -64,25 +64,6 @@ class MenuInput
 
     MenuCursor cursor;
 
-    // Called with the state mutex held. F10 can arrive as either a regular
-    // or a system key. Always eat both edges, including Windows key repeats.
-    static bool toggleKey(ModState& state, MSG& message)
-    {
-        if (message.wParam != VK_F10)
-            return false;
-
-        if (message.message == WM_KEYUP || message.message == WM_SYSKEYUP)
-            return true;
-
-        if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN)
-            return false;
-
-        if (!(message.lParam & (1u << 30)))
-            state.toggleTools();
-
-        return true;
-    }
-
     void sync(HWND owner, bool visible, HCURSOR icon, bool verify)
     {
         HWND previous = cursor.window();

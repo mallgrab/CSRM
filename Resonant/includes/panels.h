@@ -16,7 +16,8 @@ enum class ToolPage
     warp,
     combat,
     player,
-    scripts
+    scripts,
+    keys
 };
 
 struct ToolMenu

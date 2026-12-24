@@ -78,6 +78,14 @@ procedure and checks keyboard and post-close mouse delivery.
 These checks do not launch the game. Live startup, world travel, script actions, alignment,
 movement, input and frame generation still need in-game verification.
 
+### Shortcuts
+
+Tools → Keys configures the feature bindings and the Tools toggle (default F10).
+Disable shortcuts leaves the Tools toggle available. Esc cancels capture and
+Backspace clears a feature. Settings live in `%LOCALAPPDATA%\CSRM-Resonant.ini`.
+`src/shortcuts.cpp` handles the HWND messages under `mod.mutex`. SwapChainTests
+checks rebinding, key repeats, conflicts, persistence, disabling and menu access.
+
 ### F10 playtest build
 
 Build **Debug | x64** to install the diagnostic DLL.

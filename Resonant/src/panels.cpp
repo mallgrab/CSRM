@@ -1,4 +1,4 @@
-#include "panels.h"
+#include "resonant_imgui.h"
 #include "renderer.h"
 
 #include <windows.h>
@@ -8,9 +8,21 @@ static float scale()
     return ImGui::GetIO().FontGlobalScale;
 }
 
+static Label binding(char* name, int32_t action)
+{
+    Label key = mod.shortcuts.hint(action);
+    if (!key.text[0])
+        return name;
+
+    return formatLabel("%s (%s)", name, key.text);
+}
+
 static void toggle(char* name, bool& value, char* key)
 {
     ImGui::Checkbox(name, &value);
+    if (!key[0])
+        return;
+
     ImGui::SameLine();
     ImGui::SetCursorPosX(
         ImGui::GetCursorPosX() + fmaxf(0.f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(key).x));
@@ -115,7 +127,7 @@ bool beginTools(ToolMenu& menu, bool& open)
     ImGui::Begin("Tools##GameTools", &open,
         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    char* pages[] = {"Triggers", "Warp", "Combat", "Player", "Scripts"};
+    char* pages[] = {"Triggers", "Warp", "Combat", "Player", "Scripts", "Keys"};
     menu.page = (ToolPage)tabs("pages", pages, _countof(pages), (int32_t)menu.page);
     ImGui::PushID((int32_t)menu.page);
     return ImGui::BeginChild("content", {0, 0});
@@ -161,19 +173,18 @@ void triggerControls(Options& settings, TriggerSummary summary, CollisionFrame* 
         status = "     /     Off";
 
     ImGui::Text("%zu in view     /     %zu saved%s", summary.visible, summary.saved, status);
-    ImGui::Checkbox("Draw triggers (F6)", &settings.enabled);
-    ImGui::SameLine();
-    ImGui::Checkbox("Include hidden (F5)", &settings.showHidden);
+    ImGui::Checkbox(binding("Draw triggers", Shortcuts::triggers).text, &settings.enabled);
+    ImGui::Checkbox(binding("Include hidden", Shortcuts::hidden).text, &settings.showHidden);
     ImGui::SetItemTooltip("Show triggers the game has marked hidden in gray.\n"
                           "Any HideReason flag counts. Scripts set 0x02 with nl_hide.\n"
                           "Hidden doesn't mean off-screen or guarantee the trigger is inactive.");
 
     ImGui::Checkbox("Draw selected trigger only", &settings.selectedOnly);
-    ImGui::SetItemTooltip("Ctrl+wheel cycles through matching triggers. Ctrl+MMB returns to auto focus.");
+    ImGui::SetItemTooltip("Use the Keys tab to configure trigger selection and automatic focus.");
 
     int32_t filter = (int32_t)settings.filter;
 
-    if (ImGui::Combo("Filter (F7)", &filter, filters, (int32_t)_countof(filters)))
+    if (ImGui::Combo(binding("Filter", Shortcuts::filter).text, &filter, filters, (int32_t)_countof(filters)))
     {
         settings.filter = filter;
         settings.page = 0;
@@ -181,7 +192,7 @@ void triggerControls(Options& settings, TriggerSummary summary, CollisionFrame* 
 
     int32_t order = (int32_t)settings.order;
 
-    if (ImGui::Combo("Sort (Ctrl+T)", &order, orders, (int32_t)_countof(orders)))
+    if (ImGui::Combo(binding("Sort", Shortcuts::sort).text, &order, orders, (int32_t)_countof(orders)))
     {
         settings.order = order;
         settings.page = 0;
@@ -189,7 +200,7 @@ void triggerControls(Options& settings, TriggerSummary summary, CollisionFrame* 
 
     int32_t range = (int32_t)settings.range;
 
-    if (ImGui::Combo("Range (F9)", &range,
+    if (ImGui::Combo(binding("Range", Shortcuts::range).text, &range,
             "15 m\0"
             "35 m\0"
             "75 m\0"
@@ -197,22 +208,21 @@ void triggerControls(Options& settings, TriggerSummary summary, CollisionFrame* 
             "300 m\0"))
         settings.range = range;
 
-    ImGui::Checkbox("Draw trigger details (F8)", &settings.details);
+    ImGui::Checkbox(binding("Draw trigger details", Shortcuts::details).text, &settings.details);
     ImGui::SetItemTooltip("Show the selected trigger and its listeners while drawing triggers,\n"
-                          "even on another tab or with F10 closed.");
+                          "even on another tab or with Tools closed.");
 
-    if (ImGui::Button("Next listener page (F4)", {-FLT_MIN, 0}))
+    if (ImGui::Button(binding("Next listener page", Shortcuts::page).text, {-FLT_MIN, 0}))
         settings.page++;
 
-    ImGui::TextDisabled("Ctrl+wheel: select   Ctrl+MMB: auto focus");
-    ImGui::TextDisabled("Ctrl+S: save   Ctrl+B: saved   Ctrl+L: loads");
+    ImGui::TextDisabled("See Keys for selection and bookmark shortcuts.");
 
     ImGui::SeparatorText("Collision");
-    toggle("Physics geometry", settings.collision, "Ctrl+C");
+    toggle("Physics geometry", settings.collision, mod.shortcuts.hint(Shortcuts::collision).text);
 
     int32_t physics = (int32_t)settings.collisionRange;
 
-    if (ImGui::Combo("Radius (Ctrl+G)", &physics,
+    if (ImGui::Combo(binding("Radius", Shortcuts::radius).text, &physics,
             "5 m\0"
             "10 m\0"
             "20 m\0"
@@ -267,13 +277,13 @@ static void fightStatus(Survey* survey, PlayerStats& player)
 
 void combatControls(Options& settings, Survey* survey, PlayerStats& player)
 {
-    toggle("Enemy spawn points", settings.spawns, "Ctrl+E");
+    toggle("Enemy spawn points", settings.spawns, mod.shortcuts.hint(Shortcuts::spawns).text);
     ImGui::Checkbox("Enemy information", &settings.enemies);
-    toggle("Fight status and wave counters", settings.fight, "Ctrl+F");
+    toggle("Fight status and wave counters", settings.fight, mod.shortcuts.hint(Shortcuts::fight).text);
 
     int32_t range = (int32_t)settings.range;
 
-    if (ImGui::Combo("Range (F9)", &range,
+    if (ImGui::Combo(binding("Range", Shortcuts::range).text, &range,
             "15 m\0"
             "35 m\0"
             "75 m\0"
@@ -335,7 +345,7 @@ void playerControls(Options& settings, PlayerStats& player, bool noclip, PlayerQ
     ImGui::EndDisabled();
 
     ImGui::Separator();
-    toggle("Speedometer (m/s)", settings.speedometer, "Ctrl+M");
+    toggle("Speedometer (m/s)", settings.speedometer, mod.shortcuts.hint(Shortcuts::speedometer).text);
     ImGui::BeginDisabled(!settings.speedometer);
     toggle("2D   Surface speed", settings.speed2D, "Local X / Z");
     toggle("3D   Total speed", settings.speed3D, "X / Y / Z");
@@ -350,7 +360,7 @@ void playerControls(Options& settings, PlayerStats& player, bool noclip, PlayerQ
     ImGui::SeparatorText("Movement");
 
     bool fly = noclip;
-    toggle("Noclip", fly, "Ctrl+N");
+    toggle("Noclip", fly, mod.shortcuts.hint(Shortcuts::noclip).text);
 
     if (fly != noclip)
         commands.add({PlayerCommand::toggleFlight});
@@ -362,8 +372,6 @@ void playerControls(Options& settings, PlayerStats& player, bool noclip, PlayerQ
 
     if (player.hasPosition)
         positionText(player.position);
-
-    ImGui::TextDisabled("Ctrl+1-4   Save      Alt+1-4   Load");
 
     for (uint32_t i = 0; i < 4; i++)
     {
@@ -382,12 +390,14 @@ void playerControls(Options& settings, PlayerStats& player, bool noclip, PlayerQ
         if (ImGui::Button("Save", {84 * scale(), 0}))
             commands.add({PlayerCommand::save, i});
 
+        ImGui::SetItemTooltip("%s", binding("Save position", Shortcuts::save1 + i).text);
         ImGui::SameLine();
         ImGui::BeginDisabled(!saved);
 
         if (ImGui::Button("Load", {84 * scale(), 0}))
             commands.add({PlayerCommand::load, i});
 
+        ImGui::SetItemTooltip("%s", binding("Load position", Shortcuts::load1 + i).text);
         ImGui::EndDisabled();
         ImGui::PopID();
     }

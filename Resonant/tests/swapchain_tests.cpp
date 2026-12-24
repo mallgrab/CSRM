@@ -199,6 +199,52 @@ void rawDispatchTest(HWND window) {
     RemoveWindowSubclass(window,game,0);
 }
 
+void shortcutTest(HWND window)
+{
+    ModState state;
+    Shortcuts& keys = state.shortcuts;
+    char folder[MAX_PATH], file[MAX_PATH];
+    if (!GetTempPathA(MAX_PATH, folder) || !GetTempFileNameA(folder, "key", 0, file))
+        check(E_FAIL);
+
+    keys.load(file);
+    MSG bind{window, WM_KEYDOWN, 'K'};
+    MSG repeat{window, WM_KEYDOWN, 'K', 1u << 30};
+    MSG release{window, WM_KEYUP, 'K'};
+    MSG original{window, WM_KEYDOWN, VK_F6};
+    MSG menu{window, WM_SYSKEYDOWN, VK_F10};
+    MSG wheel{window, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA)};
+    MSG save{window, WM_KEYDOWN, '1'};
+    int32_t mods = Shortcuts::ctrl | Shortcuts::shift;
+
+    keys.editing = Shortcuts::triggers;
+    if (!keys.handle(state, bind, mods) || !keys.handle(state, repeat, mods) ||
+        !keys.handle(state, release, 0) || state.options.enabled || keys.handle(state, original, 0) ||
+        keys.handle(state, bind, 0) || !keys.handle(state, bind, mods) || !state.options.enabled)
+        check(E_FAIL);
+
+    keys.editing = Shortcuts::hidden;
+    if (!keys.handle(state, bind, mods) || !keys.warning.text[0] || keys.keys[Shortcuts::hidden] != VK_F5)
+        check(E_FAIL);
+
+    keys.disabled = true;
+    keys.save();
+    Shortcuts loaded;
+    loaded.load(file);
+    DeleteFileA(file);
+    if (!loaded.disabled || loaded.keys[Shortcuts::triggers] != (mods | 'K') ||
+        keys.handle(state, bind, mods) || keys.handle(state, wheel, Shortcuts::ctrl) ||
+        keys.handle(state, save, Shortcuts::ctrl) || state.player.count || state.browse.count ||
+        !state.options.enabled || !keys.handle(state, menu, 0) || !state.toolsOpen())
+        check(E_FAIL);
+
+    keys.disabled = false;
+    keys.reset();
+    if (!keys.handle(state, wheel, Shortcuts::ctrl) || state.browse.count != 1 ||
+        !keys.handle(state, original, 0) || state.options.enabled)
+        check(E_FAIL);
+}
+
 void rapidCloseTest(HWND window) {
     ModState state;
     MenuInput input;
@@ -207,9 +253,9 @@ void rapidCloseTest(HWND window) {
         const UINT down=system ? WM_SYSKEYDOWN : WM_KEYDOWN;
         const UINT up=system ? WM_SYSKEYUP : WM_KEYUP;
         MSG start{window,down,VK_F10,1}, repeat{window,down,VK_F10,1u<<30}, end{window,up,VK_F10,0};
-if (!input.toggleKey(state,start) ||
-            !input.toggleKey(state,repeat) ||
-            !input.toggleKey(state,end))
+        if (!state.shortcuts.handle(state,start,0) ||
+            !state.shortcuts.handle(state,repeat,0) ||
+            !state.shortcuts.handle(state,end,0))
             throw std::runtime_error("F10 reached the game's system menu");
     };
     auto consumed = [&](UINT msg, WPARAM w=0, LPARAM l=0) {
@@ -274,6 +320,7 @@ void run() {
     cursorTest(host.window,true);
     buttonTest();
     rawDispatchTest(host.window);
+    shortcutTest(host.window);
     rapidCloseTest(host.window);
     expectedWindow = host.window;
     if (!watchSwapChains(frame)) throw std::runtime_error("DXGI registration failed");

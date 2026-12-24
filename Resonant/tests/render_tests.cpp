@@ -102,6 +102,8 @@ PanelFrame* tools(ToolPage page, Survey& survey, PlayerStats& player, Options se
             if (page==ToolPage::triggers) triggerControls(settings,summary,nullptr);
             if (page==ToolPage::player) playerControls(settings,player,false,commands,material);
             if (page==ToolPage::combat) combatControls(settings,&survey,player);
+            if (page == ToolPage::keys)
+                mod.shortcuts.controls();
             if (page==ToolPage::player && i==2 && ImGui::GetScrollMaxY()>0)
                 throw std::runtime_error("Player page cannot show all four slots at the default size");
         }
@@ -224,7 +226,7 @@ void render(bool save) {
     Snapshot snapshot; scene(snapshot);
     TriggerBrowser browser;
     constexpr ToolPage pages[]{ToolPage::triggers,ToolPage::warp,ToolPage::player,ToolPage::combat,
-                               ToolPage::warp,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers,ToolPage::triggers};
+                               ToolPage::warp,ToolPage::triggers,ToolPage::keys,ToolPage::triggers,ToolPage::triggers};
     for (size_t pass = 0; pass < std::size(pages); ++pass) {
         Options settings;
         if (settings.speedometer || settings.enemies)

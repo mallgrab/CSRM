@@ -1161,164 +1161,6 @@ static void updateCursorShape(HWND window)
         PostMessageW(window, WM_NULL, 0, 0);
 }
 
-static bool shortcut(MSG& message, bool down, bool up)
-{
-    static int32_t wheel{};
-    static bool captured[256]{};
-    static bool middle{};
-    Options& options = mod.options;
-
-    if (message.message == WM_KILLFOCUS)
-    {
-        memset(captured, 0, sizeof(captured));
-        wheel = 0;
-        middle = false;
-        mod.player.count = 0;
-        mod.warp = {};
-        return false;
-    }
-
-    if (message.message == WM_MBUTTONUP && middle)
-    {
-        middle = false;
-        return true;
-    }
-
-    if (options.enabled && (message.message == WM_MOUSEWHEEL || message.message == WM_MBUTTONDOWN) &&
-        (GET_KEYSTATE_WPARAM(message.wParam) & MK_CONTROL))
-    {
-        options.page = 0;
-
-        if (message.message == WM_MBUTTONDOWN)
-        {
-            middle = true;
-            wheel = 0;
-            mod.browse.add({BrowseCommand::automatic});
-            return true;
-        }
-
-        wheel -= GET_WHEEL_DELTA_WPARAM(message.wParam);
-        int32_t steps = wheel / WHEEL_DELTA;
-
-        if (steps)
-        {
-            mod.browse.add({BrowseCommand::scroll, steps});
-            wheel %= WHEEL_DELTA;
-        }
-
-        return true;
-    }
-
-    if ((!down && !up) || message.wParam >= _countof(captured))
-        return false;
-
-    WPARAM key = message.wParam;
-
-    if (up)
-    {
-        if (key == VK_CONTROL)
-            wheel = 0;
-
-        bool consumed = captured[key];
-        captured[key] = false;
-        return consumed;
-    }
-
-    if (message.lParam & (1u << 30))
-        return captured[key]; // one command per physical press
-
-    captured[key] = false;
-
-    bool ctrl = GetKeyState(VK_CONTROL) < 0;
-    bool alt = GetKeyState(VK_MENU) < 0 || (message.lParam & (1u << 29));
-
-    if (mod.noclip && !mod.toolsVisible && !ctrl && !alt &&
-        (key == 'W' || key == 'A' || key == 'S' || key == 'D' || key == 'Q' || key == 'E' || key == VK_SHIFT))
-    {
-        captured[key] = true;
-        return true;
-    }
-
-    if (ctrl == alt)
-        return false;
-
-    if (key >= '1' && key <= '4')
-    {
-        PlayerCommand::Kind kind = PlayerCommand::load;
-
-        if (ctrl)
-            kind = PlayerCommand::save;
-
-        mod.player.add({kind, (uint32_t)(key - '1')});
-        captured[key] = true;
-        return true;
-    }
-
-    if (!ctrl)
-        return false;
-
-    switch (key)
-    {
-    case 'N':
-        mod.player.add({PlayerCommand::toggleFlight});
-        break;
-    case 'S':
-        if (!options.enabled)
-        {
-            Label warning = "Enable triggers with F6 first";
-            mod.notify(warning);
-            break;
-        }
-
-        mod.browse.add({BrowseCommand::bookmark});
-        break;
-    case 'B':
-    case 'L':
-    {
-        uint32_t target = loadFilter;
-
-        if (key == 'B')
-            target = savedFilter;
-
-        if (options.filter == target)
-            options.filter = 0;
-        else
-            options.filter = target;
-
-        options.enabled = true;
-        options.page = 0;
-        break;
-    }
-    case 'T':
-        options.order = (options.order + 1) % _countof(orders);
-        options.page = 0;
-        break;
-    case 'E':
-        options.spawns = !options.spawns;
-        break;
-    case 'F':
-        options.fight = !options.fight;
-        break;
-    case 'M':
-        options.speedometer = !options.speedometer;
-        break;
-    case 'C':
-        if (mod.toolsVisible)
-            return false; // allow copying in an ImGui input
-
-        options.collision = !options.collision;
-        break;
-    case 'G':
-        options.collisionRange = (options.collisionRange + 1) % _countof(collisionRanges);
-        break;
-    default:
-        return false;
-    }
-
-    captured[key] = true;
-    return true;
-}
-
 static LRESULT CALLBACK messages(int32_t code, WPARAM removed, LPARAM data)
 {
     if (code == HC_ACTION && removed == PM_REMOVE)
@@ -1351,7 +1193,19 @@ static LRESULT CALLBACK messages(int32_t code, WPARAM removed, LPARAM data)
             {
                 ScopedLock lock(mod.mutex);
 
-                if (menuInput.toggleKey(mod, message) || shortcut(message, keyDown, keyUp))
+                int32_t modifiers = 0;
+                int32_t buttons = 0;
+                if (!keyDown && !keyUp)
+                    buttons = GET_KEYSTATE_WPARAM(message.wParam);
+
+                if (GetKeyState(VK_CONTROL) < 0 || (buttons & MK_CONTROL))
+                    modifiers |= Shortcuts::ctrl;
+                if (GetKeyState(VK_MENU) < 0 || (keyDown && (message.lParam & (1u << 29))))
+                    modifiers |= Shortcuts::alt;
+                if (GetKeyState(VK_SHIFT) < 0 || (buttons & MK_SHIFT))
+                    modifiers |= Shortcuts::shift;
+
+                if (mod.shortcuts.handle(mod, message, modifiers))
                     message.message = WM_NULL;
             }
 
@@ -1922,6 +1776,9 @@ static int32_t panels(Lua* lua)
 
         if (open && body)
         {
+            if (tools.page != ToolPage::keys)
+                mod.shortcuts.editing = Shortcuts::count;
+
             switch (tools.page)
             {
             case ToolPage::triggers:
@@ -1937,6 +1794,9 @@ static int32_t panels(Lua* lua)
                 playerControls(mod.options, mod.stats, mod.noclip, mod.player, material);
                 break;
             case ToolPage::scripts:
+                break;
+            case ToolPage::keys:
+                mod.shortcuts.controls();
                 break;
             }
         }
@@ -2074,6 +1934,7 @@ static void frame(Lua* lua, HWND window, uint32_t width, uint32_t height)
     }
 
     updateCursorShape(window);
+    mod.shortcuts.typing = io.WantTextInput;
     mod.panels.latest = result;
 }
 
