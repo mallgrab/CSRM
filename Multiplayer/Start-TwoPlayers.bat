@@ -1,7 +1,7 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 set "game=D:\games\Control"
-if exist "%~dp0Control_DX11.exe" set "game=%~dp0."
+if defined CSRM_GAME_DIR for %%G in ("%CSRM_GAME_DIR%") do set "game=%%~fG"
 if not "%~1"=="" set "game=%~f1"
 
 for %%F in (Control_DX11.exe xinput1_4.dll plugins\ControlMultiplayer.dll) do (
@@ -10,26 +10,26 @@ for %%F in (Control_DX11.exe xinput1_4.dll plugins\ControlMultiplayer.dll) do (
         goto failed
     )
 )
-pushd "%game%" || goto failed
-
 rem Each peer delays outgoing packets by 75 ms for 150 ms round trip.
 set "common=-csrm-windowed -csrm-address=127.0.0.1 -csrm-latency-ms=75 -csrm-frame-cap=60"
 echo Starting the local Co-op host and waiting for its lobby...
 powershell.exe -NoProfile -Command ^
-    "$server = Start-Process .\Control_DX11.exe -ArgumentList '%common% -csrm-host -csrm-mode=coop -csrm-start-level' -PassThru -NoNewWindow;" ^
+    "$ErrorActionPreference = 'Stop';" ^
+    "$exe = Join-Path $env:game 'Control_DX11.exe';" ^
+    "$log = Join-Path $env:game 'ControlMultiplayer-host.log';" ^
+    "$server = Start-Process $exe -WorkingDirectory $env:game -ArgumentList '%common% -csrm-host -csrm-mode=coop -csrm-start-level' -PassThru -NoNewWindow;" ^
     "$ready = '\[pid ' + $server.Id + '\].*lobby players: 1';" ^
-    "for ($i = 0; $i -lt 240 -and !$server.HasExited; $i++) {" ^
-    "    if ((Get-Content .\ControlMultiplayer-host.log -Tail 20 -ErrorAction SilentlyContinue) -match $ready) { exit 0 };" ^
+    "for ($i = 0; $i -lt 240 -and -not $server.HasExited; $i++) {" ^
+    "    if ((Get-Content -LiteralPath $log -Tail 20 -ErrorAction SilentlyContinue) -match $ready) { exit 0 };" ^
     "    Start-Sleep -Milliseconds 250" ^
     "}; exit 1"
 if errorlevel 1 (
     echo Host lobby unavailable. Check "%game%\ControlMultiplayer-host.log".
-    popd
     goto failed
 )
 
-start "" "Control_DX11.exe" %common% -csrm-join -csrm-auto-join
-popd
+start "" /D "%game%" "%game%\Control_DX11.exe" %common% -csrm-join -csrm-auto-join
+if errorlevel 1 goto failed
 exit /b 0
 
 :failed

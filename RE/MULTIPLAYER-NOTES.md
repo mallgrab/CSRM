@@ -361,6 +361,8 @@ The DX11, coregame, physics, input and puppet archives in `Dump` contain the rec
 
 `Multiplayer\Start-TwoPlayers.bat` starts local Co-op and waits for the current host PID's one-player roster before launching the guest. Each process uses `-csrm-latency-ms=75` (outgoing only), targeting 150 ms simulated round trip. Both 1366x768 resizable windows entered Central Executive with local avatars at a 60 FPS cap on the private desktop. Both logs confirmed the configured delays; actual RTT was not sampled.
 
+The launcher uses the first argument, then `CSRM_GAME_DIR`, then `D:\games\Control` for the executable, working directory and lobby log. A renamed copy in a folder with spaces launched from a separate directory reached gameplay on both peers, even with an unrelated `Control_DX11.exe` beside the batch file.
+
 | Address | Name | Purpose | Confidence |
 |---|---|---|---|
 | EXE `506BE0`, `506FC0`; input `5540`, `16F0` | Retail demo recording | Retail constructs demo buttons, but the queue handler only acts on the cinematics checkbox. The unimported input recorder exports transfer two 12-byte gamepad blocks; the ten-entry network history is unrelated. | high |
